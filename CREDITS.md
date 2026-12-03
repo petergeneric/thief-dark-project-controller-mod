@@ -19,4 +19,8 @@ A huge thank you to the folks who helped me test this mod, and the ideas they pr
  - irritablerodent
  - All the helpful folks on Thief and DromEd discord servers
 
-Korean translation by [Korean Thief Cafe](https://cafe.naver.com/thiefgame)
+
+## Translators
+- Korean translation by [Korean Thief Cafe](https://cafe.naver.com/thiefgame)
+- Polish translation by [Mariusz Gromek](https://www.gog.com)
+- Turkish translation by [Outsider One](https://steamcommunity.com/sharedfiles/filedetails/?id=2195300309)
