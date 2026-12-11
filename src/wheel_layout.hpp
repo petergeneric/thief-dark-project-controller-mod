@@ -12,18 +12,32 @@
 
 namespace gamepad {
 
-using Entry = std::optional<InventoryEntry>;
+enum class Wheel : std::size_t { Weapons, Items };
+
+inline constexpr std::array wheel_order{Wheel::Weapons, Wheel::Items};
+
+template <typename T> struct WheelPair {
+    T weapons{};
+    T items{};
+
+    constexpr T& operator[](Wheel wheel) noexcept { return wheel == Wheel::Weapons ? weapons : items; }
+    constexpr const T& operator[](Wheel wheel) const noexcept {
+        return wheel == Wheel::Weapons ? weapons : items;
+    }
+};
+
+using WheelEntry = std::optional<InventoryEntry>;
 
 class WheelContents {
   public:
-    std::span<const Entry> slots(std::size_t wheel) const& noexcept { return wheels_[wheel]; }
-    std::span<const Entry> slots(std::size_t) const&& = delete;
+    std::span<const WheelEntry> slots(Wheel wheel) const& noexcept { return wheels_[wheel]; }
+    std::span<const WheelEntry> slots(Wheel) const&& = delete;
     bool weapon_placeholders() const noexcept { return weapon_placeholders_; }
 
   private:
     friend class InventoryLayout;
 
-    std::array<std::vector<Entry>, 2> wheels_;
+    WheelPair<std::vector<WheelEntry>> wheels_;
     bool weapon_placeholders_{};
 };
 

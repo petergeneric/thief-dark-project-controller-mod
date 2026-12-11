@@ -75,31 +75,32 @@ std::uint32_t colour(Rgb rgb, float fade) noexcept {
 }
 
 const InventoryEntry* entry_at(const WheelView& view, WheelSlot position) noexcept {
-    const auto [side, slot] = position;
-    if (side < view.wheels.size() && slot < view.wheels[side].size()) {
-        const auto& entry = view.wheels[side][slot];
+    const auto [wheel, slot] = position;
+    const auto entries = view.wheels[wheel];
+    if (slot < entries.size()) {
+        const auto& entry = entries[slot];
         return entry ? &*entry : nullptr;
     }
     return nullptr;
 }
 
 bool has_pixel_art(const WheelView& view) noexcept {
-    return view.weapon_placeholders || std::ranges::any_of(view.wheels, [](auto wheel) {
-               return std::ranges::any_of(wheel,
-                                          [](const Entry& entry) { return entry && entry->pixel_art; });
+    return view.weapon_placeholders || std::ranges::any_of(wheel_order, [&](Wheel wheel) {
+               return std::ranges::any_of(view.wheels[wheel],
+                                          [](const WheelEntry& entry) { return entry && entry->pixel_art; });
            });
 }
 
 void draw_page_labels(HudCanvas& canvas, void* native, const WheelGeometry& geometry, const WheelView& view,
                       float line_gap, float intro) noexcept {
-    for (std::size_t wheel = 0; wheel < view.pages.size(); ++wheel) {
+    for (const auto wheel : wheel_order) {
         const auto [page, total] = view.pages[wheel];
         if (total <= 1) {
             continue;
         }
         const auto [cx, cy] = geometry.centre(wheel);
         const auto fade = wheel == view.active_wheel ? intro : intro * 0.55f;
-        const auto hint = view.cursor ? "Right Arrow" : (wheel == 0 ? "LS" : "RS");
+        const auto hint = view.cursor ? "Right Arrow" : (wheel == Wheel::Weapons ? "LS" : "RS");
         std::array<char, 96> text{};
         std::snprintf(text.data(), text.size(), "%zu/%zu. (%s) for next", page + 1, total, hint);
         canvas.wheel_text(native, text.data(), {cx, cy - geometry.base_radius() - line_gap - 4}, false,
@@ -136,13 +137,14 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
                  const WheelView& view, LogSink log) noexcept {
     const auto elapsed = std::chrono::duration<float>(view.elapsed).count();
     const auto intro = std::clamp(elapsed / intro_duration, 0.0f, 1.0f);
-    if (view.slot_counts == Pages{}) {
+    if (view.slot_counts == SlotCounts{}) {
         return;
     }
     const auto base_radius = geometry.base_radius();
     const auto line_gap = std::max(base_radius * 0.10f, 10.0f);
     const auto icon_opacity = alpha(255, intro);
-    const std::array rings{geometry.ring(0, view.slot_counts[0]), geometry.ring(1, view.slot_counts[1])};
+    const WheelPair rings{geometry.ring(Wheel::Weapons, view.slot_counts.weapons),
+                          geometry.ring(Wheel::Items, view.slot_counts.items)};
     const auto* selected = view.selection ? entry_at(view, *view.selection) : nullptr;
 
     // The native pass draws early. Captured models and pixel art go over the effects.
@@ -155,7 +157,7 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
     std::optional<OverlayIcon> hub;
     std::optional<OverlayIcon> selected_icon;
     std::int32_t key = 1;
-    for (std::size_t wheel = 0; wheel < rings.size(); ++wheel) {
+    for (const auto wheel : wheel_order) {
         if (!rings[wheel]) {
             continue;
         }
@@ -167,7 +169,7 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
             const auto rect = preview_square(point, size);
             const auto* entry = entry_at(view, {wheel, slot});
             if (!entry) {
-                if (wheel == 0 && view.weapon_placeholders && atlas && slot < weapon_slots) {
+                if (wheel == Wheel::Weapons && view.weapon_placeholders && atlas && slot < weapon_slots) {
                     placeholder_quads.try_push_back(
                         {rect, icon_uv(placeholder_icon(static_cast<WeaponSlot>(slot)))});
                 }
@@ -210,14 +212,14 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
 
     frame.vignette(canvas, intro);
     std::array<std::optional<Point>, 2> smoke_centres;
-    for (std::size_t wheel = 0; wheel < rings.size(); ++wheel) {
+    for (const auto wheel : wheel_order) {
         if (rings[wheel]) {
-            smoke_centres[wheel] = geometry.centre(wheel);
+            smoke_centres[std::to_underlying(wheel)] = geometry.centre(wheel);
         }
     }
     frame.smoke(canvas, smoke_centres, base_radius, masks);
 
-    for (std::size_t wheel = 0; wheel < rings.size(); ++wheel) {
+    for (const auto wheel : wheel_order) {
         if (!rings[wheel]) {
             continue;
         }
@@ -234,8 +236,8 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
                 }
             }
         }
-        if (selected && view.selection->first == wheel) {
-            const auto point = ring.point(static_cast<float>(view.selection->second));
+        if (selected && view.selection->wheel == wheel) {
+            const auto point = ring.point(static_cast<float>(view.selection->slot));
             frame.glow(canvas, point, glow * 0.85f, {0x40, 0x90, 0xc0, alpha(0xa0, intro)}, masks);
         }
     }
@@ -272,7 +274,7 @@ void draw_wheels(HudCanvas& canvas, Effects& effects, void* native, const WheelG
     }
     draw_page_labels(canvas, native, geometry, view, line_gap, intro);
     if (selected) {
-        draw_selected(canvas, native, geometry.centre(view.selection->first), *selected, hub, base_radius,
+        draw_selected(canvas, native, geometry.centre(view.selection->wheel), *selected, hub, base_radius,
                       line_gap, intro);
     }
 

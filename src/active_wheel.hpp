@@ -25,11 +25,11 @@ class ActiveWheel {
 
   private:
     struct OpenSession {
-        OpenSession(WheelSessionId id, WheelContents contents, const InputSample& sample, Pages page)
+        OpenSession(WheelSessionId id, WheelContents contents, const InputSample& sample, PageIndices page)
             : id{id}, session{std::move(contents), sample, page} {}
 
         WheelSessionId id;
-        Session session;
+        WheelSession session;
     };
 
     void log(const char* message) const noexcept;
@@ -46,7 +46,7 @@ class ActiveWheel {
     Effects effects_;
     std::optional<OpenSession> session_;
     std::optional<WheelSessionId> empty_session_id_;
-    Pages page_{};
+    PageIndices page_{};
     bool slowed_{};
 };
 

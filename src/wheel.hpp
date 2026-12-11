@@ -10,13 +10,27 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <utility>
 
 namespace gamepad {
 
 using Clock = std::chrono::steady_clock;
-using WheelSlot = std::pair<std::size_t, std::size_t>;
-using Pages = std::array<std::size_t, 2>;
+
+struct WheelSlot {
+    Wheel wheel;
+    std::size_t slot;
+};
+
+struct PageIndices : WheelPair<std::size_t> {
+    constexpr bool operator==(const PageIndices& other) const noexcept {
+        return weapons == other.weapons && items == other.items;
+    }
+};
+
+struct SlotCounts : WheelPair<std::size_t> {
+    constexpr bool operator==(const SlotCounts& other) const noexcept {
+        return weapons == other.weapons && items == other.items;
+    }
+};
 
 inline constexpr std::size_t item_page_size = 16;
 
@@ -34,16 +48,16 @@ class WheelGeometry {
     WheelGeometry(Point origin, Point size) noexcept;
     Point viewport_size() const noexcept { return size_; }
     Point cursor_position(Point cursor) const noexcept;
-    std::optional<Ring> ring(std::size_t wheel, std::size_t slots) const noexcept;
-    std::optional<WheelSlot> mouse_slot(Point cursor, Pages slots) const noexcept;
+    std::optional<Ring> ring(Wheel wheel, std::size_t slots) const noexcept;
+    std::optional<WheelSlot> mouse_slot(Point cursor, SlotCounts slots) const noexcept;
     float base_radius() const noexcept { return base_radius_; }
-    Point centre(std::size_t wheel) const noexcept { return centres_[wheel]; }
+    Point centre(Wheel wheel) const noexcept { return centres_[wheel]; }
 
   private:
     Point origin_;
     Point size_;
     float base_radius_;
-    std::array<Point, 2> centres_;
+    WheelPair<Point> centres_;
 };
 
 struct PageStatus {
@@ -52,24 +66,26 @@ struct PageStatus {
 };
 
 struct WheelView {
-    std::array<std::span<const Entry>, 2> wheels;
-    Pages slot_counts;
+    WheelPair<std::span<const WheelEntry>> wheels;
+    SlotCounts slot_counts;
     bool weapon_placeholders;
     std::optional<WheelSlot> selection;
-    std::size_t active_wheel;
-    std::array<PageStatus, 2> pages;
+    Wheel active_wheel;
+    WheelPair<PageStatus> pages;
     std::optional<Point> cursor;
     Clock::duration elapsed;
 };
 
-class Session {
+class WheelSession {
   public:
-    Session(WheelContents contents, const InputSample& sample, Pages page);
-    Session(const Session&) = delete;
-    Session& operator=(const Session&) = delete;
+    WheelSession(WheelContents contents, const InputSample& sample, PageIndices page);
+    WheelSession(const WheelSession&) = delete;
+    WheelSession& operator=(const WheelSession&) = delete;
 
-    Pages page() const noexcept { return page_; }
-    bool empty() const noexcept { return contents_.slots(0).empty() && contents_.slots(1).empty(); }
+    PageIndices page() const noexcept { return page_; }
+    bool empty() const noexcept {
+        return contents_.slots(Wheel::Weapons).empty() && contents_.slots(Wheel::Items).empty();
+    }
     std::optional<std::int32_t> update(const WheelGeometry& geometry, const InputSample& sample,
                                        Clock::time_point now) noexcept;
     // The view borrows inventory from this session. Refresh it after an update.
@@ -82,22 +98,22 @@ class Session {
         std::optional<Clock::time_point> clear_at;
     };
 
-    std::optional<WheelSlot> update_sticks(const InputSample& sample, Pages counts,
+    std::optional<WheelSlot> update_sticks(const InputSample& sample, SlotCounts counts,
                                            Clock::time_point now) noexcept;
-    std::size_t page_count(std::size_t wheel) const noexcept;
-    Pages slot_counts() const noexcept;
-    std::span<const Entry> page_entries(std::size_t wheel) const noexcept;
+    std::size_t page_count(Wheel wheel) const noexcept;
+    SlotCounts slot_counts() const noexcept;
+    std::span<const WheelEntry> page_entries(Wheel wheel) const noexcept;
 
     std::optional<Clock::time_point> opened_;
     WheelContents contents_;
-    Pages page_;
+    PageIndices page_;
     std::array<Point, 2> baseline_;
     std::array<bool, 2> handled_clicks_;
     std::array<bool, 2> page_keys_;
     bool controller_;
-    std::array<StickSelection, 2> stick_selections_{};
+    WheelPair<StickSelection> stick_selections_{};
     Point cursor_{0.5f, 0.5f};
-    std::size_t active_wheel_{};
+    Wheel active_wheel_{Wheel::Weapons};
     std::optional<WheelSlot> selection_;
 };
 

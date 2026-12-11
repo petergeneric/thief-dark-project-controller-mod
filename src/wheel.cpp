@@ -15,8 +15,8 @@ constexpr float ring_outer = 0.92f;
 constexpr float half_pi = std::numbers::pi_v<float> / 2;
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 constexpr float dead_zone = 0.15f;
-constexpr Pages page_sizes{weapon_slots, item_page_size};
-constexpr Pages minimum_slots{5, 9};
+constexpr WheelPair<std::size_t> page_sizes{weapon_slots, item_page_size};
+constexpr SlotCounts minimum_slots{{5, 9}};
 
 std::optional<std::size_t> direction_slot(Point direction, std::size_t slots) noexcept {
     const auto [x, y] = direction;
@@ -43,16 +43,16 @@ Point WheelGeometry::cursor_position(Point cursor) const noexcept {
     return {origin_[0] + cursor[0] * size_[0], origin_[1] + cursor[1] * size_[1]};
 }
 
-std::optional<Ring> WheelGeometry::ring(std::size_t wheel, std::size_t slots) const noexcept {
+std::optional<Ring> WheelGeometry::ring(Wheel wheel, std::size_t slots) const noexcept {
     if (!slots) {
         return std::nullopt;
     }
     return Ring{centres_[wheel], base_radius_, tau / static_cast<float>(slots)};
 }
 
-std::optional<WheelSlot> WheelGeometry::mouse_slot(Point cursor, Pages slots) const noexcept {
+std::optional<WheelSlot> WheelGeometry::mouse_slot(Point cursor, SlotCounts slots) const noexcept {
     const auto [x, y] = cursor_position(cursor);
-    for (std::size_t wheel = 0; wheel < centres_.size(); ++wheel) {
+    for (const auto wheel : wheel_order) {
         const auto [cx, cy] = centres_[wheel];
         const Point offset{x - cx, y - cy};
         const float radius = std::hypot(offset[0], offset[1]);
@@ -77,32 +77,32 @@ float Ring::icon_size() const noexcept {
     return std::max(8.0f, 1.4f * base_radius * std::min(angular, radial));
 }
 
-Session::Session(WheelContents contents, const InputSample& sample, Pages page)
+WheelSession::WheelSession(WheelContents contents, const InputSample& sample, PageIndices page)
     : contents_{std::move(contents)}, page_{page}, baseline_{sample.sticks},
       handled_clicks_{sample.stick_clicks}, page_keys_{sample.page_keys}, controller_{sample.controller},
-      active_wheel_{contents_.slots(0).empty() ? 1u : 0u} {
-    for (std::size_t wheel = 0; wheel < page_.size(); ++wheel) {
+      active_wheel_{contents_.slots(Wheel::Weapons).empty() ? Wheel::Items : Wheel::Weapons} {
+    for (const auto wheel : wheel_order) {
         if (page_[wheel] >= page_count(wheel)) {
             page_[wheel] = 0;
         }
     }
 }
 
-std::size_t Session::page_count(std::size_t wheel) const noexcept {
+std::size_t WheelSession::page_count(Wheel wheel) const noexcept {
     const auto size = page_sizes[wheel];
     const auto count = contents_.slots(wheel).size();
     return std::max<std::size_t>(1, count / size + (count % size != 0));
 }
 
-std::span<const Entry> Session::page_entries(std::size_t wheel) const noexcept {
+std::span<const WheelEntry> WheelSession::page_entries(Wheel wheel) const noexcept {
     const auto start = page_[wheel] * page_sizes[wheel];
     const auto slots = contents_.slots(wheel);
     return slots.subspan(start, std::min(page_sizes[wheel], slots.size() - start));
 }
 
-Pages Session::slot_counts() const noexcept {
-    Pages result{};
-    for (std::size_t wheel = 0; wheel < result.size(); ++wheel) {
+SlotCounts WheelSession::slot_counts() const noexcept {
+    SlotCounts result{};
+    for (const auto wheel : wheel_order) {
         if (const auto count = page_entries(wheel).size()) {
             result[wheel] = std::max(count, minimum_slots[wheel]);
         }
@@ -110,8 +110,8 @@ Pages Session::slot_counts() const noexcept {
     return result;
 }
 
-std::optional<std::int32_t> Session::update(const WheelGeometry& geometry, const InputSample& sample,
-                                            Clock::time_point now) noexcept {
+std::optional<std::int32_t> WheelSession::update(const WheelGeometry& geometry, const InputSample& sample,
+                                                 Clock::time_point now) noexcept {
     if (!opened_) {
         opened_ = now;
     }
@@ -133,7 +133,8 @@ std::optional<std::int32_t> Session::update(const WheelGeometry& geometry, const
                 cursor_[i] = std::clamp(cursor_[i] + sample.mouse_delta[i] / viewport[i], 0.0f, 1.0f);
             }
         }
-        const auto wheel = counts[1] && (!counts[0] || cursor_[0] > 0.5f) ? 1u : 0u;
+        const bool use_item_wheel = counts.items && (!counts.weapons || cursor_[0] > 0.5f);
+        const auto wheel = use_item_wheel ? Wheel::Items : Wheel::Weapons;
         active_wheel_ = wheel;
         const bool left = sample.page_keys[0] && !page_keys_[0];
         const bool right = sample.page_keys[1] && !page_keys_[1];
@@ -163,24 +164,26 @@ std::optional<std::int32_t> Session::update(const WheelGeometry& geometry, const
     return std::nullopt;
 }
 
-std::optional<WheelSlot> Session::update_sticks(const InputSample& sample, Pages counts,
-                                                Clock::time_point now) noexcept {
-    std::array<float, 2> magnitude{};
-    for (std::size_t i = 0; i < magnitude.size(); ++i) {
-        if (sample.stick_clicks[i] && !handled_clicks_[i]) {
-            page_[i] = (page_[i] + 1) % page_count(i);
-            baseline_[i] = {};
-            stick_selections_[i] = {};
+std::optional<WheelSlot> WheelSession::update_sticks(const InputSample& sample, SlotCounts counts,
+                                                     Clock::time_point now) noexcept {
+    WheelPair<float> magnitude;
+    for (const auto wheel : wheel_order) {
+        const auto stick = std::to_underlying(wheel);
+        auto& selection = stick_selections_[wheel];
+        if (sample.stick_clicks[stick] && !handled_clicks_[stick]) {
+            page_[wheel] = (page_[wheel] + 1) % page_count(wheel);
+            baseline_[stick] = {};
+            selection = {};
             continue;
         }
-        const auto [x, y] = sample.sticks[i];
-        const auto [base_x, base_y] = baseline_[i];
-        magnitude[i] = std::min(std::hypot(x, y), std::hypot(x - base_x, y - base_y));
-        auto& selection = stick_selections_[i];
-        if (magnitude[i] > stick_threshold) {
-            selection.slot = direction_slot({x, y}, counts[i]);
+        const auto [x, y] = sample.sticks[stick];
+        const auto [base_x, base_y] = baseline_[stick];
+        const auto strength = std::min(std::hypot(x, y), std::hypot(x - base_x, y - base_y));
+        magnitude[wheel] = strength;
+        if (strength > stick_threshold) {
+            selection.slot = direction_slot({x, y}, counts[wheel]);
             selection.clear_at.reset();
-        } else if (magnitude[i] <= dead_zone) {
+        } else if (strength <= dead_zone) {
             if (!selection.clear_at) {
                 selection.clear_at = now + 500ms;
             }
@@ -191,10 +194,10 @@ std::optional<WheelSlot> Session::update_sticks(const InputSample& sample, Pages
             selection.clear_at.reset();
         }
     }
-    if (counts[0] && magnitude[0] > stick_threshold && magnitude[0] >= magnitude[1]) {
-        active_wheel_ = 0;
-    } else if (counts[1] && magnitude[1] > stick_threshold) {
-        active_wheel_ = 1;
+    if (counts.weapons && magnitude.weapons > stick_threshold && magnitude.weapons >= magnitude.items) {
+        active_wheel_ = Wheel::Weapons;
+    } else if (counts.items && magnitude.items > stick_threshold) {
+        active_wheel_ = Wheel::Items;
     }
     if (const auto slot = stick_selections_[active_wheel_].slot) {
         return WheelSlot{active_wheel_, *slot};
@@ -202,13 +205,14 @@ std::optional<WheelSlot> Session::update_sticks(const InputSample& sample, Pages
     return std::nullopt;
 }
 
-WheelView Session::view(Clock::time_point now) const& noexcept {
-    return {{page_entries(0), page_entries(1)},
+WheelView WheelSession::view(Clock::time_point now) const& noexcept {
+    return {{page_entries(Wheel::Weapons), page_entries(Wheel::Items)},
             slot_counts(),
-            contents_.weapon_placeholders() && page_[0] == 0,
+            contents_.weapon_placeholders() && page_.weapons == 0,
             selection_,
             active_wheel_,
-            {PageStatus{page_[0], page_count(0)}, PageStatus{page_[1], page_count(1)}},
+            {PageStatus{page_.weapons, page_count(Wheel::Weapons)},
+             PageStatus{page_.items, page_count(Wheel::Items)}},
             controller_ ? std::nullopt : std::optional{cursor_},
             now - opened_.value_or(now)};
 }

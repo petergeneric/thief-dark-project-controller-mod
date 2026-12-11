@@ -24,15 +24,17 @@ constexpr Clock::time_point frame_time{};
 template <class T>
 concept CanView = requires(T&& session) { std::forward<T>(session).view(frame_time); };
 
-template <class T>
-concept CanReadSlots = requires(T&& contents) { std::forward<T>(contents).slots(0); };
+template <class T, class Index = Wheel>
+concept CanReadSlots = requires(T&& contents, Index index) { std::forward<T>(contents).slots(index); };
 
-static_assert(CanView<Session&> && CanView<const Session&>);
-static_assert(!CanView<Session> && !CanView<const Session>);
-static_assert(!std::is_move_constructible_v<Session> && !std::is_move_assignable_v<Session>);
-static_assert(!std::is_constructible_v<Session, std::vector<InventoryEntry>, InputSample, Pages>);
+static_assert(CanView<WheelSession&> && CanView<const WheelSession&>);
+static_assert(!CanView<WheelSession> && !CanView<const WheelSession>);
+static_assert(!std::is_move_constructible_v<WheelSession> && !std::is_move_assignable_v<WheelSession>);
+static_assert(!std::is_constructible_v<WheelSession, std::vector<InventoryEntry>, InputSample, PageIndices>);
 static_assert(CanReadSlots<WheelContents&> && CanReadSlots<const WheelContents&>);
 static_assert(!CanReadSlots<WheelContents> && !CanReadSlots<const WheelContents>);
+static_assert(!CanReadSlots<const WheelContents&, std::size_t>);
+static_assert(!std::is_constructible_v<WheelSession, WheelContents, InputSample, SlotCounts>);
 
 InventoryEntry entry(int id, InventoryKind kind, WeaponClass weapon = {}, bool compass = false) {
     return {id, "test", {}, {}, kind, weapon, compass};
@@ -58,7 +60,7 @@ WheelContents wheel_contents(std::span<const InventoryEntry> source) {
     return layout.snapshot();
 }
 
-std::vector<std::optional<int>> object_ids(const Session& session, std::size_t wheel) {
+std::vector<std::optional<int>> object_ids(const WheelSession& session, Wheel wheel) {
     std::vector<std::optional<int>> ids;
     for (const auto& slot : session.view(frame_time).wheels[wheel]) {
         ids.push_back(slot ? std::optional{slot->object_id} : std::nullopt);
@@ -78,20 +80,20 @@ void promotes_compasses_and_preserves_pickup_order_within_each_group() {
     const std::array entries{entry(1, Carried),       entry(9, Loot),           entry(8, Item),
                              entry(4, Item),          entry(6, Item, {}, true), entry(7, Loot),
                              entry(3, Item, {}, true)};
-    const Session session{wheel_contents(entries), {}, {}};
-    assert((object_ids(session, 1) == std::vector<std::optional<int>>{6, 3, 8, 4, 9, 7}));
-    assert((session.view(frame_time).slot_counts == Pages{0, 9}));
-    assert(session.view(frame_time).active_wheel == 1);
+    const WheelSession session{wheel_contents(entries), {}, {}};
+    assert((object_ids(session, Wheel::Items) == std::vector<std::optional<int>>{6, 3, 8, 4, 9, 7}));
+    assert((session.view(frame_time).slot_counts == SlotCounts{0, 9}));
+    assert(session.view(frame_time).active_wheel == Wheel::Items);
 }
 
 void sequential_weapons_use_five_sectors_and_empty_wheels_use_zero() {
-    const Session empty{wheel_contents(std::array{entry(1, Carried)}), {}, {1, 2}};
+    const WheelSession empty{wheel_contents(std::array{entry(1, Carried)}), {}, {1, 2}};
     assert(empty.empty());
-    assert(empty.view(frame_time).slot_counts == Pages{});
-    assert(empty.page() == Pages{});
-    const Session one{wheel_contents(std::array{entry(1, Weapon)}), {}, {}};
+    assert(empty.view(frame_time).slot_counts == SlotCounts{});
+    assert(empty.page() == PageIndices{});
+    const WheelSession one{wheel_contents(std::array{entry(1, Weapon)}), {}, {}};
     assert(!one.empty());
-    assert((one.view(frame_time).slot_counts == Pages{5, 0}));
+    assert((one.view(frame_time).slot_counts == SlotCounts{5, 0}));
     assert(!one.view(frame_time).weapon_placeholders);
 }
 
@@ -107,8 +109,9 @@ void preferred_variants_reserve_slots_and_demoted_weapons_fill_gaps() {
     for (const auto classification : classes) {
         weapons.push_back(entry(id++, Weapon, classification));
     }
-    const Session session{wheel_contents(weapons), {}, {}};
-    assert((object_ids(session, 0) == std::vector<std::optional<int>>{4, 3, 8, 2, 1, 6, 5, 7, std::nullopt}));
+    const WheelSession session{wheel_contents(weapons), {}, {}};
+    assert((object_ids(session, Wheel::Weapons) ==
+            std::vector<std::optional<int>>{4, 3, 8, 2, 1, 6, 5, 7, std::nullopt}));
     assert(session.view(frame_time).weapon_placeholders);
 }
 
@@ -116,13 +119,14 @@ void reserved_weapons_join_the_first_page_before_overflow() {
     auto weapons = unknown_weapons(10);
     weapons.push_back(entry(11, Weapon, {WeaponSlot::GasArrow}));
     auto contents = wheel_contents(weapons);
-    const Session first{contents, {}, {}};
-    const Session next{std::move(contents), {}, {1, 0}};
-    const auto page = first.view(frame_time).pages[0];
+    const WheelSession first{contents, {}, {}};
+    const WheelSession next{std::move(contents), {}, {1, 0}};
+    const auto page = first.view(frame_time).pages[Wheel::Weapons];
     assert(page.index == 0 && page.count == 2);
-    assert((object_ids(first, 0) == std::vector<std::optional<int>>{1, 2, 3, 4, 5, 6, 7, 8, 11}));
-    assert((object_ids(next, 0) == std::vector<std::optional<int>>{9, 10}));
-    assert((next.view(frame_time).slot_counts == Pages{5, 0}));
+    assert(
+        (object_ids(first, Wheel::Weapons) == std::vector<std::optional<int>>{1, 2, 3, 4, 5, 6, 7, 8, 11}));
+    assert((object_ids(next, Wheel::Weapons) == std::vector<std::optional<int>>{9, 10}));
+    assert((next.view(frame_time).slot_counts == SlotCounts{5, 0}));
 }
 
 void reopening_keeps_the_tracked_page_order_for_preferred_duplicates() {
@@ -133,19 +137,19 @@ void reopening_keeps_the_tracked_page_order_for_preferred_duplicates() {
     const std::array first_ids{1, 2, 3};
     InventoryLayout layout;
     assert(layout.refresh(first_ids, InventoryReadMode::AllEntries, read));
-    const Session first{layout.snapshot(), {}, {}};
+    const WheelSession first{layout.snapshot(), {}, {}};
     const std::array same_ids{3, 2, 1};
     assert(layout.refresh(same_ids, InventoryReadMode::AllEntries, read));
-    const Session reopened{layout.snapshot(), {}, {}};
-    const auto first_slots = object_ids(first, 0);
+    const WheelSession reopened{layout.snapshot(), {}, {}};
+    const auto first_slots = object_ids(first, Wheel::Weapons);
     assert(first_slots[0] == 3 && first_slots[1] == 1 && first_slots[2] == 2);
-    assert(object_ids(reopened, 0) == first_slots);
+    assert(object_ids(reopened, Wheel::Weapons) == first_slots);
 
     // Containment may change on the opening frame. Regroup the retained list once.
     const std::array after_ids{4, 3, 2, 1};
     assert(layout.refresh_with_pending_poll(after_ids, read));
-    const Session after_pickup{layout.snapshot(), {}, {}};
-    const auto next_slots = object_ids(after_pickup, 0);
+    const WheelSession after_pickup{layout.snapshot(), {}, {}};
+    const auto next_slots = object_ids(after_pickup, Wheel::Weapons);
     assert(next_slots[0] == 1 && next_slots[1] == 3 && next_slots[2] == 2);
 }
 
@@ -157,8 +161,8 @@ void reopening_applies_membership_then_metadata_changes() {
     const std::array first_ids{1, 2, 3};
     InventoryLayout layout;
     assert(layout.refresh(first_ids, InventoryReadMode::AllEntries, read));
-    const Session first{layout.snapshot(), {}, {}};
-    assert(object_ids(first, 0)[1] == 1);
+    const WheelSession first{layout.snapshot(), {}, {}};
+    assert(object_ids(first, Wheel::Weapons)[1] == 1);
 
     source[2].name = "New loot breakdown";
     const std::array ids{4, 3, 2, 1, 4};
@@ -175,10 +179,10 @@ void reopening_applies_membership_then_metadata_changes() {
     }));
     assert(reads == 2);
 
-    const Session reopened{layout.snapshot(), {}, {}};
-    assert(object_ids(reopened, 0) == object_ids(first, 0));
-    assert((object_ids(reopened, 1) == std::vector<std::optional<int>>{4, 3}));
-    assert(reopened.view(frame_time).wheels[1].back()->name == source[2].name);
+    const WheelSession reopened{layout.snapshot(), {}, {}};
+    assert(object_ids(reopened, Wheel::Weapons) == object_ids(first, Wheel::Weapons));
+    assert((object_ids(reopened, Wheel::Items) == std::vector<std::optional<int>>{4, 3}));
+    assert(reopened.view(frame_time).wheels[Wheel::Items].back()->name == source[2].name);
 }
 
 void reopening_refreshes_classification_and_lantern_names() {
@@ -189,23 +193,23 @@ void reopening_refreshes_classification_and_lantern_names() {
     const std::array ids{1, 2, 3, 4, 5};
     InventoryLayout layout;
     assert(layout.refresh(ids, InventoryReadMode::NewEntriesOnly, read));
-    const Session first{layout.snapshot(), {}, {}};
-    assert((object_ids(first, 1) == std::vector<std::optional<int>>{1, 3}));
-    assert(first.view(frame_time).wheels[1].front()->name == "Lantern (Off)");
-    assert(object_ids(first, 0)[1] == 4);
+    const WheelSession first{layout.snapshot(), {}, {}};
+    assert((object_ids(first, Wheel::Items) == std::vector<std::optional<int>>{1, 3}));
+    assert(first.view(frame_time).wheels[Wheel::Items].front()->name == "Lantern (Off)");
+    assert(object_ids(first, Wheel::Weapons)[1] == 4);
 
     source[1].kind = Item;
     source[2].compass = true;
     source[4].weapon.preferred = true;
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
-    const Session reclassified{layout.snapshot(), {}, {}};
-    assert((object_ids(reclassified, 1) == std::vector<std::optional<int>>{3, 1, 2}));
-    assert(object_ids(reclassified, 0)[1] == 5);
+    const WheelSession reclassified{layout.snapshot(), {}, {}};
+    assert((object_ids(reclassified, Wheel::Items) == std::vector<std::optional<int>>{3, 1, 2}));
+    assert(object_ids(reclassified, Wheel::Weapons)[1] == 5);
 
     source[0].name = "Lantern (On)";
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
-    const Session renamed{layout.snapshot(), {}, {}};
-    assert(renamed.view(frame_time).wheels[1][1]->name == "Lantern (On)");
+    const WheelSession renamed{layout.snapshot(), {}, {}};
+    assert(renamed.view(frame_time).wheels[Wheel::Items][1]->name == "Lantern (On)");
 }
 
 void reopening_refreshes_generated_loot_and_regroups_weapons() {
@@ -216,42 +220,44 @@ void reopening_refreshes_generated_loot_and_regroups_weapons() {
     const std::array ids{1, 2, 3};
     InventoryLayout layout;
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
-    const Session first{layout.snapshot(), {}, {}};
-    assert(object_ids(first, 0)[1] == 1);
-    assert(first.view(frame_time).wheels[1].front()->name == "Or : 25\nGemmes : 0\nBiens : 0\nTotal : 25");
+    const WheelSession first{layout.snapshot(), {}, {}};
+    assert(object_ids(first, Wheel::Weapons)[1] == 1);
+    assert(first.view(frame_time).wheels[Wheel::Items].front()->name ==
+           "Or : 25\nGemmes : 0\nBiens : 0\nTotal : 25");
 
     source[0].stack_count = 2;
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
-    const Session recounted{layout.snapshot(), {}, {}};
-    assert(object_ids(recounted, 0)[1] == 1);
-    assert(recounted.view(frame_time).wheels[0][1]->stack_count == 2);
-    assert(!first.view(frame_time).wheels[0][1]->stack_count);
+    const WheelSession recounted{layout.snapshot(), {}, {}};
+    assert(object_ids(recounted, Wheel::Weapons)[1] == 1);
+    assert(recounted.view(frame_time).wheels[Wheel::Weapons][1]->stack_count == 2);
+    assert(!first.view(frame_time).wheels[Wheel::Weapons][1]->stack_count);
 
     source[2].name = "Or : 25\nGemmes : 50\nBiens : 0\nTotal : 75";
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
-    const Session renamed{layout.snapshot(), {}, {}};
-    assert(object_ids(renamed, 0)[1] == 2);
-    assert(renamed.view(frame_time).wheels[1].front()->name == "Or : 25\nGemmes : 50\nBiens : 0\nTotal : 75");
+    const WheelSession renamed{layout.snapshot(), {}, {}};
+    assert(object_ids(renamed, Wheel::Weapons)[1] == 2);
+    assert(renamed.view(frame_time).wheels[Wheel::Items].front()->name ==
+           "Or : 25\nGemmes : 50\nBiens : 0\nTotal : 75");
 }
 
 void stick_click_released_during_mouse_motion_can_turn_the_page_again() {
-    Session session{wheel_contents(unknown_weapons(10)), {}, {}};
+    WheelSession session{wheel_contents(unknown_weapons(10)), {}, {}};
     const WheelGeometry geometry{{}, {1920, 1080}};
     const InputSample click{.stick_clicks = {true, false}, .controller = true};
     const InputSample mouse{.mouse_delta = {10, 0}};
     auto click_with_mouse = mouse;
     click_with_mouse.stick_clicks = click.stick_clicks;
     session.update(geometry, click, frame_time);
-    assert((session.page() == Pages{1, 0}));
+    assert((session.page() == PageIndices{1, 0}));
     session.update(geometry, mouse, frame_time);
     session.update(geometry, click_with_mouse, frame_time);
-    assert((session.page() == Pages{1, 0}));
+    assert((session.page() == PageIndices{1, 0}));
     session.update(geometry, click, frame_time);
-    assert(session.page() == Pages{});
+    assert(session.page() == PageIndices{});
 }
 
 void controller_aim_is_cleared_when_mouse_takes_over() {
-    Session session{wheel_contents(unknown_weapons(1)), InputSample{.controller = true}, {}};
+    WheelSession session{wheel_contents(unknown_weapons(1)), InputSample{.controller = true}, {}};
     const WheelGeometry geometry{{}, {1920, 1080}};
     const InputSample aim{.sticks = {Point{0, 1}, Point{}}, .controller = true};
     const InputSample mouse{.mouse_delta = {10, 0}};
@@ -266,7 +272,7 @@ void controller_aim_is_cleared_when_mouse_takes_over() {
 
 void neutral_stick_clears_the_highlight_at_the_frame_deadline() {
     const InputSample neutral{.controller = true};
-    Session session{wheel_contents(unknown_weapons(1)), neutral, {}};
+    WheelSession session{wheel_contents(unknown_weapons(1)), neutral, {}};
     const WheelGeometry geometry{{}, {1920, 1080}};
     const InputSample aim{.sticks = {Point{0, 1}, Point{}}, .controller = true};
     const auto released = frame_time + 50ms;

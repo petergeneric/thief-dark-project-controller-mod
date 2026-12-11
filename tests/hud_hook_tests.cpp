@@ -38,7 +38,7 @@ std::uint8_t immediate_open{1};
 void* inventory_receiver = &empty_pointer;
 float sim_scale{1.0f};
 
-struct Wheel {
+struct NativeWheel {
     bool open{};
     std::array<std::byte, 0x270> fields{};
 } wheel;
@@ -107,7 +107,7 @@ dark::IUnknown* WINAPI get_service(dark::IScriptMan*, const GUID*) {
 }
 
 void stock_transition(void* receiver, std::uint32_t state, std::uint32_t) {
-    static_cast<Wheel*>(receiver)->open = state != wheel_closed;
+    static_cast<NativeWheel*>(receiver)->open = state != wheel_closed;
     if (state == wheel_closed) {
         function_at<decltype(&stock_commit)>(wheel_vtable[commit_index])(receiver, 0, 0);
     }
@@ -120,7 +120,7 @@ bool stock_event(void*, const std::uint8_t*) {
 
 void stock_hud(void* receiver, void*) {
     ++stock_huds;
-    if (!hud_visible && static_cast<Wheel*>(receiver)->open) {
+    if (!hud_visible && static_cast<NativeWheel*>(receiver)->open) {
         const std::uint32_t pad_release = 8;
         const auto* event = reinterpret_cast<const std::uint8_t*>(&pad_release);
         assert(function_at<decltype(&stock_event)>(wheel_vtable[event_index])(receiver, event));
@@ -351,7 +351,7 @@ void debug_log(const char* message) noexcept {
 
 namespace native_wheel {
 bool is_open(const void* receiver) noexcept {
-    return static_cast<const Wheel*>(receiver)->open;
+    return static_cast<const NativeWheel*>(receiver)->open;
 }
 bool hud_enabled(KexDark) noexcept {
     return hud_visible;

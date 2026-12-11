@@ -62,8 +62,8 @@ void regroup_weapons(std::vector<InventoryEntry>& entries) {
     std::ranges::move(packed, weapons.begin());
 }
 
-std::pair<std::vector<Entry>, bool> place_weapons(std::span<const InventoryEntry> weapons) {
-    std::vector<Entry> slots;
+std::pair<std::vector<WheelEntry>, bool> place_weapons(std::span<const InventoryEntry> weapons) {
+    std::vector<WheelEntry> slots;
     bool placeholders = false;
     for (std::size_t start = 0; start < weapons.size(); start += weapon_slots) {
         const auto page = weapons.subspan(start, std::min(weapon_slots, weapons.size() - start));
@@ -127,10 +127,10 @@ WheelContents InventoryLayout::snapshot() const {
     auto [weapons, placeholders] = place_weapons(std::span{entries_.begin(), first_non_weapon});
 
     WheelContents contents;
-    contents.wheels_[0] = std::move(weapons);
+    contents.wheels_[Wheel::Weapons] = std::move(weapons);
     contents.weapon_placeholders_ = placeholders;
     const std::span non_weapons{first_non_weapon, entries_.end()};
-    auto& items = contents.wheels_[1];
+    auto& items = contents.wheels_[Wheel::Items];
     std::ranges::copy_if(non_weapons, std::back_inserter(items), [](const auto& entry) {
         return entry.kind == InventoryKind::Item && entry.compass;
     });
