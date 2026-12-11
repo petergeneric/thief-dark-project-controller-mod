@@ -43,6 +43,7 @@ if(WIN32)
         src/kex_preview_target.cpp
         src/kex_render.cpp
         src/kex_texture.cpp
+        src/native_inventory.cpp
         src/script_module.cpp
         src/wheel_effects.cpp
         src/wheel_hook.cpp

@@ -3,16 +3,15 @@
 #include "gamepad_gestures.hpp"
 #include "kex_dark_rvas.hpp"
 #include "kex_hook.hpp"
+#include "native_inventory.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <new>
-#include <utility>
 
 namespace gamepad {
 
@@ -29,7 +28,7 @@ struct WheelInputActivation {
     GamepadChords chords;
     ShoulderOpening shoulder;
     YBinding y;
-    std::pair<Address, std::int32_t> holstered_weapon{};
+    native_inventory::HolsteredWeapon holstered_weapon;
 };
 
 namespace {
@@ -38,11 +37,7 @@ constexpr std::uint32_t mouse_move = 6;
 constexpr std::uint32_t pad_release = 8;
 constexpr std::uint32_t pad_press = 9;
 
-constexpr std::size_t inventory_current_offset = 0x38;
-constexpr std::int32_t weapon_group = 0;
-constexpr std::int32_t already_selected = 1;
-
-constexpr std::int32_t item_group = 1;
+constexpr std::uint32_t weapon_category = 0;
 
 // The native button callback writes into the shared joystick Dark later polls.
 constexpr std::size_t gameplay_button_callback_offset = 0x20;
@@ -89,46 +84,6 @@ bool still_active(const WheelInputActivation& input) noexcept {
     // Stock calls can re-enter teardown and install a new activation.
     return current_input().get() == &input;
 }
-
-class NativeInventory {
-  public:
-    static std::optional<NativeInventory> from_cell(KexDark engine, DataRva<void*> cell) noexcept {
-        auto* receiver = engine.get(cell);
-        if (!receiver ||
-            read<Address>(address_of(receiver)) != engine.address(engine.rvas().inventory_vtable)) {
-            return std::nullopt;
-        }
-        return NativeInventory{engine, receiver};
-    }
-
-    KexDark engine() const noexcept { return engine_; }
-    Address address() const noexcept { return address_of(receiver_); }
-    bool is_command_receiver() const noexcept {
-        return engine_.get(engine_.rvas().inventory_command_cell) == receiver_;
-    }
-    std::int32_t current(std::int32_t group) const noexcept {
-        return call(engine_.rvas().inventory_current, group);
-    }
-    std::int32_t select(std::int32_t object) const noexcept {
-        return call(engine_.rvas().inventory_select, object);
-    }
-    void clear(std::int32_t group) const noexcept { call(engine_.rvas().inventory_clear, group); }
-    std::int32_t classification(std::int32_t object) const noexcept {
-        return call(engine_.rvas().inventory_class, object);
-    }
-    void set_active_group(std::int32_t group) const noexcept {
-        call(engine_.rvas().inventory_set_active_group, group);
-    }
-
-  private:
-    NativeInventory(KexDark engine, void* receiver) noexcept : engine_{engine}, receiver_{receiver} {}
-    std::int32_t call(FunctionRva<KexDarkRvas::InventoryMethod> method,
-                      std::int32_t argument) const noexcept {
-        return engine_.function(method)(receiver_, argument);
-    }
-    KexDark engine_;
-    void* receiver_;
-};
 
 const char* binding_command_hook(const char* command, const char* value, std::int32_t flags) noexcept;
 bool gameplay_event_hook(void* input, const std::uint8_t* data) noexcept;
@@ -224,56 +179,11 @@ std::optional<GamepadButton> legacy_button(KexDark engine, const WheelInputActiv
     return std::nullopt;
 }
 
-void toggle_weapon(KexDark engine, WheelInputActivation& input) noexcept {
-    const auto inventory = NativeInventory::from_cell(engine, engine.rvas().inventory_command_cell);
-    if (!inventory) {
-        return;
-    }
-    const auto equipped = inventory->current(weapon_group);
-    if (equipped > 0) {
-        input.holstered_weapon = {inventory->address(), equipped};
-        engine.execute(CommandEngine::Dark, "clear_weapon");
-        return;
-    }
-
-    const auto [owner, holstered] = input.holstered_weapon;
-    if (owner == inventory->address() && holstered > 0) {
-        const auto classification = inventory->classification(holstered);
-        if ((classification == 2 || classification == 3) && inventory->select(holstered) >= 0) {
-            if (engine.get(engine.rvas().item_use_start) == -1) {
-                inventory->set_active_group(weapon_group);
-            }
-            return;
-        }
-    }
-    engine.function(engine.rvas().weapon_cycle)(1);
-}
-
-void clear_selected_item(KexDark engine) noexcept {
-    const auto inventory = NativeInventory::from_cell(engine, engine.rvas().inventory_command_cell);
-    if (!inventory) {
-        return;
-    }
-    const auto item = inventory->current(item_group);
-    if (!item || inventory->classification(item) != 1) {
-        return;
-    }
-    if (engine.get(engine.rvas().item_timeout)) {
-        // With a timeout, the native command expires the display. Clear the
-        // selection first and let the command finish any item use.
-        inventory->clear(item_group);
-        if (!inventory->is_command_receiver() || inventory->current(item_group) != 0) {
-            return;
-        }
-    }
-    engine.execute(CommandEngine::Dark, "clear_item");
-}
-
 void apply_y_action(KexDark engine, WheelInputActivation& input, std::optional<YAction> action) noexcept {
     if (action == YAction::ToggleWeapon) {
-        toggle_weapon(engine, input);
+        native_inventory::toggle_weapon(engine, input.holstered_weapon);
     } else if (action == YAction::ClearItem) {
-        clear_selected_item(engine);
+        native_inventory::clear_selected_item(engine);
     }
 }
 
@@ -455,17 +365,6 @@ void gamepad_update_hook(void* input) noexcept {
     }
 }
 
-void refresh_timed_out_item(const NativeInventory& inventory, std::int32_t object) noexcept {
-    const auto engine = inventory.engine();
-    const auto deadline = engine.get(engine.rvas().item_deadline);
-    if (deadline < std::numeric_limits<std::uint32_t>::max() && engine.get(engine.rvas().item_timeout) &&
-        engine.get(engine.rvas().sim_time) > deadline && inventory.is_command_receiver() &&
-        inventory.current(item_group) == object) {
-        // Zero direction refreshes the selection through the stock timeout path.
-        engine.function(engine.rvas().item_cycle)(0);
-    }
-}
-
 enum class CloseAction { Ignore, Cancel, Commit };
 
 void finish_owned_close(KexDark engine, WheelInputState& input, void* wheel, CloseAction action) noexcept {
@@ -477,17 +376,7 @@ void finish_owned_close(KexDark engine, WheelInputState& input, void* wheel, Clo
     if (action != CloseAction::Commit || object <= 0) {
         return;
     }
-    if (const auto inventory = NativeInventory::from_cell(engine, engine.rvas().inventory_cell)) {
-        const auto result = inventory->select(object);
-        if (result == already_selected) {
-            refresh_timed_out_item(*inventory, object);
-        }
-        if (result >= 0) {
-            std::array<char, 80> message{};
-            std::snprintf(message.data(), message.size(), "[gamepad] Wheel committed object %d.", object);
-            debug_log(message.data());
-        }
-    }
+    native_inventory::commit_selection(engine, object);
 }
 
 template <class UpdateBinding>
@@ -583,7 +472,7 @@ void cycle_binding_hook(void* wheel, std::uint32_t category, std::uint8_t held,
     }
     const auto button = legacy_button(native.engine, *activation);
     const bool rb = button && button->code == pad_right_shoulder && button->pressed == (held != 0) &&
-                    category == static_cast<std::uint32_t>(weapon_group) && direction == 1;
+                    category == weapon_category && direction == 1;
     if (rb && held == 0 && activation->shoulder.owns(wheel) &&
         !activation->shoulder.matches(button->device)) {
         discard_rb_selection(activation->wheel, wheel);
@@ -599,11 +488,11 @@ void recover_rb_release(const InputEngine& native, WheelInputActivation& input, 
     }
     if (!input.shoulder.matches(pad)) {
         discard_rb_selection(input.wheel, wheel);
-        cycle_wheel(native, input, wheel, weapon_group, 0, 1, true);
+        cycle_wheel(native, input, wheel, weapon_category, 0, 1, true);
         return;
     }
     if (input.shoulder.released(gamepad_button_down(native.engine, active_controller, pad_right_shoulder))) {
-        cycle_wheel(native, input, wheel, weapon_group, 0, 1, true);
+        cycle_wheel(native, input, wheel, weapon_category, 0, 1, true);
     }
 }
 
@@ -641,11 +530,7 @@ void commit_hook(void* wheel, std::uint32_t category, std::uint32_t entry) noexc
 }
 
 std::unique_ptr<WheelInput> WheelInput::resolve(KexDark engine, WheelAddresses wheel) noexcept {
-    // Selection calls the stock RVA directly. Respect any existing replacement of the slot.
-    const auto current_slot = engine.address(engine.rvas().inventory_vtable) + inventory_current_offset;
-    if (!engine.readable(current_slot, sizeof(Address)) ||
-        read<Address>(current_slot) != engine.address(engine.rvas().inventory_current)) {
-        debug_log("[gamepad] The stock inventory selection slot is unavailable.");
+    if (!native_inventory::stock_selection_available(engine)) {
         return nullptr;
     }
     // SDL belongs to the game. Borrow the handles and its live keyboard state.
