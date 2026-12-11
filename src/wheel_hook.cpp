@@ -1,14 +1,10 @@
 #include "wheel_hook.hpp"
 
-#include "inventory.hpp"
-#include "kex_dark_rvas.hpp"
+#include "active_wheel.hpp"
 #include "kex_hook.hpp"
 #include "kex_preview_capture.hpp"
 #include "native_mutex.hpp"
-#include "wheel.hpp"
 #include "wheel_hook_lifetime.hpp"
-#include "wheel_input.hpp"
-#include "wheel_ui.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -20,137 +16,6 @@ namespace {
 
 constexpr double hold_delay_seconds = 0.5;
 WheelHookLifetime hook_lifetime;
-
-struct OpenSession {
-    OpenSession(WheelSessionId id, WheelContents contents, const InputSample& sample, Pages page)
-        : id{id}, session{std::move(contents), sample, page} {}
-
-    WheelSessionId id;
-    Session session;
-};
-
-class ActiveWheel {
-    void log(const char* message) const noexcept {
-        if (!dark::script_log(debug_service_, message)) {
-            debug_log(message);
-        }
-    }
-
-    auto logger() const noexcept {
-        return [this](const char* message) noexcept { log(message); };
-    }
-
-  public:
-    ActiveWheel(KexDark engine, InventoryService inventory, dark::ComRef<dark::IDebugService> debug_service,
-                std::unique_ptr<WheelInput> input) noexcept
-        : engine_{engine}, tick_{engine.function(engine.rvas().hud_tick)}, inventory_{std::move(inventory)},
-          debug_service_{std::move(debug_service)}, input_{std::move(input)}, effects_{engine} {}
-
-    KexDark engine() const noexcept { return engine_; }
-    WheelInput& input() noexcept { return *input_; }
-    void poll() { inventory_.poll(); }
-
-    bool teardown() noexcept {
-        bool restored = input_->uninstall_hooks();
-        finish_session();
-        restored &= preview::capture::uninstall(logger());
-        effects_.evict_textures("module teardown", logger());
-        return restored;
-    }
-
-    void finish_session() noexcept {
-        if (session_) {
-            session_.reset();
-            preview::capture::reset_session("wheel closed", logger());
-            preview::clear_wheel_previews(engine_);
-            effects_.retry_missing_textures();
-        }
-        input_->set_owned_wheel(nullptr);
-        update_speed(false);
-    }
-
-    bool draw(void* native, void* context) {
-        const auto session_id = input_->session_id(native);
-        if (session_ && session_->id != session_id) {
-            finish_session();
-        }
-        if (!hook_lifetime.active() || empty_session_id_ == session_id) {
-            return false;
-        }
-        const auto frame = HudFrame::probe(engine_, context);
-        if (!frame || !hook_lifetime.active()) {
-            return false;
-        }
-
-        if (!session_) {
-            auto contents = inventory_.query();
-            if (!contents) {
-                log(contents.error());
-                return false;
-            }
-            if (!hook_lifetime.active()) {
-                return false;
-            }
-            session_.emplace(session_id, std::move(*contents), input_->sample(native), page_);
-            if (session_->session.empty()) {
-                session_.reset();
-                empty_session_id_ = session_id;
-                return false;
-            }
-            input_->set_owned_wheel(native);
-        }
-
-        // Once the native tick starts, this frame cannot fall back through the stock tick.
-        const auto log = logger();
-        bool ticked = false;
-        frame->draw(log, [&](HudCanvas& canvas) noexcept {
-            if (!hook_lifetime.active()) {
-                return;
-            }
-            native_wheel::enable_input(native);
-            ticked = true;
-            tick_(native);
-            if (!hook_lifetime.active()) {
-                return;
-            }
-            update_speed(true);
-            if (!hook_lifetime.active()) {
-                return;
-            }
-            const auto sample = input_->sample(native);
-            const auto now = Clock::now();
-            const auto [left, top, width, height] = canvas.viewport();
-            const WheelGeometry geometry{{left, top}, {width, height}};
-            auto& session = session_->session;
-            input_->set_pending_selection(native, session.update(geometry, sample, now));
-            page_ = session.page();
-            draw_wheels(canvas, effects_, native, geometry, session.view(now), log);
-        });
-        return ticked;
-    }
-
-  private:
-    void update_speed(bool open) noexcept {
-        if (slowed_ == open) {
-            return;
-        }
-        engine_.execute(CommandEngine::Kex, open ? "scale_sim_time 0.5" : "scale_sim_time 1.0");
-        if (engine_.get(engine_.rvas().sim_time_scale) == (open ? 0.5f : 1.0f)) {
-            slowed_ = open;
-        }
-    }
-
-    KexDark engine_;
-    KexDarkRvas::HudTick* tick_;
-    InventoryService inventory_;
-    dark::ComRef<dark::IDebugService> debug_service_;
-    std::unique_ptr<WheelInput> input_;
-    Effects effects_;
-    std::optional<OpenSession> session_;
-    std::optional<WheelSessionId> empty_session_id_;
-    Pages page_{};
-    bool slowed_{};
-};
 
 NativeMutex hook_mutex;
 // Release these during loader teardown, before engine shutdown. A static
@@ -221,7 +86,7 @@ void wheel_hud(void* native, void* context) noexcept {
         if (hook_lifetime.active() && open && enabled &&
             (active->input().immediate_opening(native) ||
              engine.get(engine.rvas().wheel_elapsed) > hold_delay_seconds) &&
-            active->draw(native, context)) {
+            active->draw(native, context, hook_lifetime) == HudResult::TickConsumed) {
             return;
         }
     } catch (...) {

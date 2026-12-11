@@ -5,6 +5,7 @@
 #include <array>
 #include <cassert>
 #include <limits>
+#include <new>
 #include <string_view>
 
 extern "C" std::int32_t WINAPI ScriptModuleInit(const char*, void*, void*, void*, void**) noexcept;
@@ -49,6 +50,7 @@ struct Manager {
 
 enum class RetireAt { Never, Setup, Tick } retire_at;
 enum class Reload { None, Keep, Cancel } reload;
+enum class InventoryState { Ready, Unavailable, Throws } inventory_state;
 bool reload_on_release{};
 Manager manager;
 Manager next_manager;
@@ -241,6 +243,29 @@ void open_and_draw() {
     function_at<WheelAddresses::Hud*>(wheel_vtable[hud_index])(&wheel, context.data());
 }
 
+void test_preparation_falls_back_to_stock() {
+    attach(manager, module);
+    const int previous_stock_huds = stock_huds;
+    const int previous_ticks = ticks;
+
+    white_texture = 0;
+    open_and_draw();
+    assert(stock_huds == previous_stock_huds + 1 && ticks == previous_ticks);
+    white_texture = 1;
+
+    inventory_state = InventoryState::Unavailable;
+    open_and_draw();
+    assert(stock_huds == previous_stock_huds + 2 && ticks == previous_ticks);
+
+    inventory_state = InventoryState::Throws;
+    open_and_draw();
+    assert(stock_huds == previous_stock_huds + 3 && ticks == previous_ticks);
+
+    inventory_state = InventoryState::Ready;
+    detach(module);
+    assert(manager.references == 1);
+}
+
 void test_forced_close(Reload requested) {
     const int previous_stock_huds = stock_huds;
     const int previous_stock_events = stock_events;
@@ -329,6 +354,12 @@ void InventoryService::poll() {
 }
 
 std::expected<WheelContents, const char*> InventoryService::query() {
+    if (inventory_state == InventoryState::Unavailable) {
+        return std::unexpected("Fixture inventory unavailable");
+    }
+    if (inventory_state == InventoryState::Throws) {
+        throw std::bad_alloc{};
+    }
     constexpr std::array<std::int32_t, 1> ids{1};
     assert(layout_.refresh(ids, InventoryReadMode::AllEntries, [](std::span<const std::int32_t>) {
         return std::vector<InventoryEntry>{{1, "Bow", {}, {}, InventoryKind::Weapon, {}, false}};
@@ -360,6 +391,7 @@ int main() {
     shader_vtable[0x28 / sizeof(Address)] = function_address(bind_shader);
     shader_vptr = address_of(shader_vtable.data());
 
+    test_preparation_falls_back_to_stock();
     test_forced_close(Reload::Keep);
     test_forced_close(Reload::Cancel);
 

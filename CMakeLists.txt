@@ -35,6 +35,7 @@ if(WIN32)
     endif()
 
     set(gamepad_sources
+        src/active_wheel.cpp
         src/inventory.cpp
         src/kex_dark.cpp
         src/kex_hook.cpp
