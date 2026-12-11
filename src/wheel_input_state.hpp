@@ -16,6 +16,16 @@ struct WheelSessionId {
     bool operator==(const WheelSessionId&) const noexcept = default;
 };
 
+enum class WheelCloseAction { Ignore, Cancel, Commit };
+
+constexpr WheelCloseAction wheel_close_action(bool closing_owned_wheel, bool is_open,
+                                              auto binding_released) noexcept {
+    if (!closing_owned_wheel || is_open) {
+        return WheelCloseAction::Ignore;
+    }
+    return binding_released() ? WheelCloseAction::Commit : WheelCloseAction::Cancel;
+}
+
 // The game owns the receiver. Track its input by wheel session.
 class WheelInputState {
   public:
@@ -49,6 +59,18 @@ class WheelInputState {
     }
 
     std::int32_t take_selection() noexcept { return pending_.exchange(0, std::memory_order_acq_rel); }
+
+    std::optional<std::int32_t> close_selection(void* wheel, WheelCloseAction action) noexcept {
+        if (action == WheelCloseAction::Ignore || !owns(wheel)) {
+            return std::nullopt;
+        }
+        const auto object = take_selection();
+        set_owner(nullptr);
+        if (action != WheelCloseAction::Commit || object <= 0) {
+            return std::nullopt;
+        }
+        return object;
+    }
 
     void add_motion(std::int32_t x, std::int32_t y) noexcept {
         x_.fetch_add(x, std::memory_order_relaxed);

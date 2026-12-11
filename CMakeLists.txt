@@ -36,6 +36,7 @@ if(WIN32)
 
     set(gamepad_sources
         src/active_wheel.cpp
+        src/controller_events.cpp
         src/inventory.cpp
         src/kex_dark.cpp
         src/kex_hook.cpp
@@ -46,9 +47,11 @@ if(WIN32)
         src/kex_texture.cpp
         src/native_inventory.cpp
         src/script_module.cpp
+        src/wheel_bindings.cpp
         src/wheel_effects.cpp
         src/wheel_hook.cpp
         src/wheel_input.cpp
+        src/wheel_sampling.cpp
         src/wheel_ui.cpp
     )
     add_library(gamepad MODULE ${gamepad_sources})
@@ -71,10 +74,11 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_executable(wheel_tests tests/wheel_tests.cpp)
+    add_executable(wheel_input_tests tests/wheel_input_tests.cpp)
     add_executable(preview_tests tests/preview_tests.cpp)
     target_link_libraries(wheel_tests PRIVATE gamepad_core)
     target_link_libraries(preview_tests PRIVATE gamepad_core)
-    set(gamepad_tests wheel_tests preview_tests)
+    set(gamepad_tests wheel_tests wheel_input_tests preview_tests)
 
     if(WIN32)
         add_executable(slot_tests tests/slot_tests.cpp src/kex_hook.cpp src/kex_dark.cpp)
