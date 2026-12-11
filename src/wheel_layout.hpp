@@ -21,17 +21,19 @@ class WheelContents {
     bool weapon_placeholders() const noexcept { return weapon_placeholders_; }
 
   private:
-    friend class WheelLayout;
+    friend class InventoryLayout;
 
     std::array<std::vector<Entry>, 2> wheels_;
     bool weapon_placeholders_{};
 };
 
-class WheelLayout {
+class InventoryLayout {
   public:
     void clear() noexcept { entries_.clear(); }
     std::expected<void, const char*> refresh(std::span<const std::int32_t> ids, InventoryReadMode mode,
                                              const ReadEntries& read);
+    std::expected<void, const char*> refresh_with_pending_poll(std::span<const std::int32_t> ids,
+                                                               const ReadEntries& read);
     WheelContents snapshot() const;
 
   private:

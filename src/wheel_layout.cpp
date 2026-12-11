@@ -99,8 +99,8 @@ bool same_layout_entry(const InventoryEntry& previous, const InventoryEntry& cur
 
 }
 
-std::expected<void, const char*> WheelLayout::refresh(std::span<const std::int32_t> ids,
-                                                      InventoryReadMode mode, const ReadEntries& read) {
+std::expected<void, const char*> InventoryLayout::refresh(std::span<const std::int32_t> ids,
+                                                          InventoryReadMode mode, const ReadEntries& read) {
     auto update = refresh_inventory(entries_, ids, mode, read);
     if (!update) {
         return std::unexpected(update.error());
@@ -114,7 +114,14 @@ std::expected<void, const char*> WheelLayout::refresh(std::span<const std::int32
     return {};
 }
 
-WheelContents WheelLayout::snapshot() const {
+std::expected<void, const char*> InventoryLayout::refresh_with_pending_poll(std::span<const std::int32_t> ids,
+                                                                            const ReadEntries& read) {
+    // Preserve the layout order by applying membership changes before rereading retained metadata.
+    static_cast<void>(refresh(ids, InventoryReadMode::NewEntriesOnly, read));
+    return refresh(ids, InventoryReadMode::AllEntries, read);
+}
+
+WheelContents InventoryLayout::snapshot() const {
     const auto first_non_weapon = std::ranges::find_if(
         entries_, [](const InventoryEntry& entry) { return entry.kind != InventoryKind::Weapon; });
     auto [weapons, placeholders] = place_weapons(std::span{entries_.begin(), first_non_weapon});

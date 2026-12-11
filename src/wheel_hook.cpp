@@ -14,7 +14,6 @@
 namespace gamepad {
 namespace {
 
-constexpr double hold_delay_seconds = 0.5;
 WheelHookLifetime hook_lifetime;
 
 NativeMutex hook_mutex;
@@ -77,16 +76,8 @@ void wheel_hud(void* native, void* context) noexcept {
         return;
     }
     const auto open = native_wheel::is_open(native);
-    const auto engine = active->engine();
-    const bool enabled = native_wheel::hud_enabled(engine);
     try {
-        if (enabled) {
-            active->poll();
-        }
-        if (hook_lifetime.active() && open && enabled &&
-            (active->input().immediate_opening(native) ||
-             engine.get(engine.rvas().wheel_elapsed) > hold_delay_seconds) &&
-            active->draw(native, context, hook_lifetime) == HudResult::TickConsumed) {
+        if (active->handle_hud(native, context, open, hook_lifetime) == HudResult::TickConsumed) {
             return;
         }
     } catch (...) {

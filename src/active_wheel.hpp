@@ -19,10 +19,9 @@ class ActiveWheel {
 
     KexDark engine() const noexcept { return engine_; }
     WheelInput& input() noexcept { return *input_; }
-    void poll() { inventory_.poll(); }
     bool teardown() noexcept;
     void finish_session() noexcept;
-    HudResult draw(void* native, void* context, const WheelHookLifetime& lifetime);
+    HudResult handle_hud(void* native, void* context, bool open, const WheelHookLifetime& lifetime);
 
   private:
     struct OpenSession {

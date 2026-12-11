@@ -71,15 +71,17 @@ bool compass_name(std::string_view name) noexcept {
 
 }
 
-void InventoryService::poll() {
-    const auto now = std::chrono::steady_clock::now();
-    if (last_poll_ && now - *last_poll_ < 200ms) {
-        return;
-    }
-    static_cast<void>(refresh(InventoryReadMode::NewEntries));
+bool InventoryService::poll_due(std::chrono::steady_clock::time_point now) const noexcept {
+    return !last_poll_ || now - *last_poll_ >= 200ms;
 }
 
-std::expected<WheelContents, const char*> InventoryService::query() {
+void InventoryService::poll_changes() {
+    if (poll_due(std::chrono::steady_clock::now())) {
+        static_cast<void>(refresh(InventoryReadMode::NewEntriesOnly));
+    }
+}
+
+std::expected<WheelContents, const char*> InventoryService::opening_snapshot() {
     if (const auto refreshed = refresh(InventoryReadMode::AllEntries); !refreshed) {
         return std::unexpected(refreshed.error());
     }
@@ -87,7 +89,9 @@ std::expected<WheelContents, const char*> InventoryService::query() {
 }
 
 std::expected<void, const char*> InventoryService::refresh(InventoryReadMode mode) {
-    last_poll_ = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const bool pending_poll = mode == InventoryReadMode::AllEntries && poll_due(now);
+    last_poll_ = now;
     const auto object = dark::script_service<dark::IObjectService>(manager_);
     if (!object) {
         return std::unexpected("[gamepad] Inventory unavailable: object service missing.");
@@ -121,9 +125,13 @@ std::expected<void, const char*> InventoryService::refresh(InventoryReadMode mod
         }
     }
 
-    return layout_.refresh(ids, mode, [&](std::span<const ObjectId> requested) {
+    const auto read = [&](std::span<const ObjectId> requested) {
         return read_entries(contain, object, requested);
-    });
+    };
+    if (pending_poll) {
+        return layout_.refresh_with_pending_poll(ids, read);
+    }
+    return layout_.refresh(ids, mode, read);
 }
 
 std::expected<std::vector<InventoryEntry>, const char*>

@@ -50,7 +50,7 @@ struct Manager {
 
 enum class RetireAt { Never, Setup, Tick } retire_at;
 enum class Reload { None, Keep, Cancel } reload;
-enum class InventoryState { Ready, Unavailable, Throws } inventory_state;
+enum class InventoryState { Ready, Unavailable, Throws, Empty } inventory_state;
 bool reload_on_release{};
 Manager manager;
 Manager next_manager;
@@ -61,6 +61,8 @@ int stock_huds{};
 int ticks{};
 int stock_commits{};
 int stock_events{};
+int inventory_polls{};
+int opening_snapshots{};
 
 void attach(Manager& owner, void*& output) {
     assert(!output);
@@ -247,10 +249,13 @@ void test_preparation_falls_back_to_stock() {
     attach(manager, module);
     const int previous_stock_huds = stock_huds;
     const int previous_ticks = ticks;
+    const int previous_polls = inventory_polls;
+    const int previous_snapshots = opening_snapshots;
 
     white_texture = 0;
     open_and_draw();
     assert(stock_huds == previous_stock_huds + 1 && ticks == previous_ticks);
+    assert(inventory_polls == previous_polls + 1 && opening_snapshots == previous_snapshots);
     white_texture = 1;
 
     inventory_state = InventoryState::Unavailable;
@@ -260,6 +265,14 @@ void test_preparation_falls_back_to_stock() {
     inventory_state = InventoryState::Throws;
     open_and_draw();
     assert(stock_huds == previous_stock_huds + 3 && ticks == previous_ticks);
+    assert(inventory_polls == previous_polls + 1 && opening_snapshots == previous_snapshots + 2);
+
+    inventory_state = InventoryState::Empty;
+    open_and_draw();
+    assert(inventory_polls == previous_polls + 1 && opening_snapshots == previous_snapshots + 3);
+    open_and_draw();
+    assert(inventory_polls == previous_polls + 2 && opening_snapshots == previous_snapshots + 3);
+    assert(stock_huds == previous_stock_huds + 5 && ticks == previous_ticks);
 
     inventory_state = InventoryState::Ready;
     detach(module);
@@ -350,10 +363,15 @@ bool uses_controller(const void*) noexcept {
 }
 }
 
-void InventoryService::poll() {
+void InventoryService::poll_changes() {
+    ++inventory_polls;
 }
 
-std::expected<WheelContents, const char*> InventoryService::query() {
+std::expected<WheelContents, const char*> InventoryService::opening_snapshot() {
+    ++opening_snapshots;
+    if (inventory_state == InventoryState::Empty) {
+        return WheelContents{};
+    }
     if (inventory_state == InventoryState::Unavailable) {
         return std::unexpected("Fixture inventory unavailable");
     }

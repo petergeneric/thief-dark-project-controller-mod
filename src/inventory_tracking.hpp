@@ -10,7 +10,7 @@
 
 namespace gamepad {
 
-enum class InventoryReadMode { NewEntries, AllEntries };
+enum class InventoryReadMode { NewEntriesOnly, AllEntries };
 
 using ReadEntries =
     std::function<std::expected<std::vector<InventoryEntry>, const char*>(std::span<const std::int32_t>)>;

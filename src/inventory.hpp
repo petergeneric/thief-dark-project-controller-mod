@@ -15,10 +15,11 @@ class InventoryService {
     InventoryService(dark::ComRef<dark::IScriptMan> manager, dark::ComRef<dark::IMalloc> allocator) noexcept
         : manager_{std::move(manager)}, allocator_{std::move(allocator)} {}
 
-    void poll();
-    std::expected<WheelContents, const char*> query();
+    void poll_changes();
+    std::expected<WheelContents, const char*> opening_snapshot();
 
   private:
+    bool poll_due(std::chrono::steady_clock::time_point now) const noexcept;
     std::expected<void, const char*> refresh(InventoryReadMode mode);
     std::expected<std::vector<InventoryEntry>, const char*>
     read_entries(const dark::ComRef<dark::IContainSys>& contain,
@@ -27,7 +28,7 @@ class InventoryService {
     dark::ComRef<dark::IScriptMan> manager_;
     dark::ComRef<dark::IMalloc> allocator_;
     std::optional<std::int32_t> player_;
-    WheelLayout layout_;
+    InventoryLayout layout_;
     std::optional<std::chrono::steady_clock::time_point> last_poll_;
 };
 

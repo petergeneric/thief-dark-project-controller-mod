@@ -5,6 +5,11 @@
 #include "wheel_ui.hpp"
 
 namespace gamepad {
+namespace {
+
+constexpr double hold_delay_seconds = 0.5;
+
+}
 
 ActiveWheel::ActiveWheel(KexDark engine, InventoryService inventory,
                          dark::ComRef<dark::IDebugService> debug_service,
@@ -38,21 +43,41 @@ void ActiveWheel::finish_session() noexcept {
     update_speed(false);
 }
 
-HudResult ActiveWheel::draw(void* native, void* context, const WheelHookLifetime& lifetime) {
+HudResult ActiveWheel::handle_hud(void* native, void* context, bool open, const WheelHookLifetime& lifetime) {
+    if (!lifetime.active() || !native_wheel::hud_enabled(engine_)) {
+        return HudResult::UseStock;
+    }
+    if (!open || !(input_->immediate_opening(native) ||
+                   engine_.get(engine_.rvas().wheel_elapsed) > hold_delay_seconds)) {
+        inventory_.poll_changes();
+        return HudResult::UseStock;
+    }
+
     const auto session_id = input_->session_id(native);
     if (session_ && session_->id != session_id) {
         finish_session();
     }
+    if (!lifetime.active()) {
+        return HudResult::UseStock;
+    }
+    if (session_ || empty_session_id_ == session_id) {
+        inventory_.poll_changes();
+    }
     if (!lifetime.active() || empty_session_id_ == session_id) {
         return HudResult::UseStock;
     }
+
+    // A ready opening refreshes both containment and metadata through the same snapshot.
     const auto frame = HudFrame::probe(engine_, context);
+    if (!frame && !session_ && lifetime.active()) {
+        inventory_.poll_changes();
+    }
     if (!frame || !lifetime.active()) {
         return HudResult::UseStock;
     }
 
     if (!session_) {
-        auto contents = inventory_.query();
+        auto contents = inventory_.opening_snapshot();
         if (!contents) {
             log(contents.error());
             return HudResult::UseStock;

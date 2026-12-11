@@ -53,7 +53,7 @@ auto read_inventory(std::span<const InventoryEntry> source) {
 WheelContents wheel_contents(std::span<const InventoryEntry> source) {
     std::vector<std::int32_t> ids;
     std::ranges::transform(source, std::back_inserter(ids), &InventoryEntry::object_id);
-    WheelLayout layout;
+    InventoryLayout layout;
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read_inventory(source)));
     return layout.snapshot();
 }
@@ -131,7 +131,7 @@ void reopening_keeps_the_tracked_page_order_for_preferred_duplicates() {
                             entry(3, Weapon, preferred_sword), entry(4, Item)};
     const auto read = read_inventory(source);
     const std::array first_ids{1, 2, 3};
-    WheelLayout layout;
+    InventoryLayout layout;
     assert(layout.refresh(first_ids, InventoryReadMode::AllEntries, read));
     const Session first{layout.snapshot(), {}, {}};
     const std::array same_ids{3, 2, 1};
@@ -141,13 +141,44 @@ void reopening_keeps_the_tracked_page_order_for_preferred_duplicates() {
     assert(first_slots[0] == 3 && first_slots[1] == 1 && first_slots[2] == 2);
     assert(object_ids(reopened, 0) == first_slots);
 
-    // The reference regroups the retained list when containment changes.
+    // Containment may change on the opening frame. Regroup the retained list once.
     const std::array after_ids{4, 3, 2, 1};
-    assert(layout.refresh(after_ids, InventoryReadMode::NewEntries, read));
-    assert(layout.refresh(after_ids, InventoryReadMode::AllEntries, read));
+    assert(layout.refresh_with_pending_poll(after_ids, read));
     const Session after_pickup{layout.snapshot(), {}, {}};
     const auto next_slots = object_ids(after_pickup, 0);
     assert(next_slots[0] == 1 && next_slots[1] == 3 && next_slots[2] == 2);
+}
+
+void reopening_applies_membership_then_metadata_changes() {
+    const WeaponClass preferred_sword{WeaponSlot::Sword, true};
+    std::array source{entry(1, Weapon, preferred_sword), entry(2, Weapon, preferred_sword), entry(3, Loot),
+                      entry(4, Item)};
+    const auto read = read_inventory(source);
+    const std::array first_ids{1, 2, 3};
+    InventoryLayout layout;
+    assert(layout.refresh(first_ids, InventoryReadMode::AllEntries, read));
+    const Session first{layout.snapshot(), {}, {}};
+    assert(object_ids(first, 0)[1] == 1);
+
+    source[2].name = "New loot breakdown";
+    const std::array ids{4, 3, 2, 1, 4};
+    const std::array arrivals{4};
+    const std::array expected_order{1, 2, 3, 4};
+    int reads{};
+    assert(layout.refresh_with_pending_poll(ids, [&](std::span<const std::int32_t> requested) {
+        if (++reads == 1) {
+            assert(std::ranges::equal(requested, arrivals));
+        } else {
+            assert(std::ranges::equal(requested, expected_order));
+        }
+        return read(requested);
+    }));
+    assert(reads == 2);
+
+    const Session reopened{layout.snapshot(), {}, {}};
+    assert(object_ids(reopened, 0) == object_ids(first, 0));
+    assert((object_ids(reopened, 1) == std::vector<std::optional<int>>{4, 3}));
+    assert(reopened.view(frame_time).wheels[1].back()->name == source[2].name);
 }
 
 void reopening_refreshes_classification_and_lantern_names() {
@@ -156,8 +187,8 @@ void reopening_refreshes_classification_and_lantern_names() {
     source[0].name = "Lantern (Off)";
     const auto read = read_inventory(source);
     const std::array ids{1, 2, 3, 4, 5};
-    WheelLayout layout;
-    assert(layout.refresh(ids, InventoryReadMode::NewEntries, read));
+    InventoryLayout layout;
+    assert(layout.refresh(ids, InventoryReadMode::NewEntriesOnly, read));
     const Session first{layout.snapshot(), {}, {}};
     assert((object_ids(first, 1) == std::vector<std::optional<int>>{1, 3}));
     assert(first.view(frame_time).wheels[1].front()->name == "Lantern (Off)");
@@ -183,7 +214,7 @@ void reopening_refreshes_generated_loot_and_regroups_weapons() {
     source[2].name = "Or : 25\nGemmes : 0\nBiens : 0\nTotal : 25";
     const auto read = read_inventory(source);
     const std::array ids{1, 2, 3};
-    WheelLayout layout;
+    InventoryLayout layout;
     assert(layout.refresh(ids, InventoryReadMode::AllEntries, read));
     const Session first{layout.snapshot(), {}, {}};
     assert(object_ids(first, 0)[1] == 1);
@@ -465,6 +496,7 @@ int main() {
     preferred_variants_reserve_slots_and_demoted_weapons_fill_gaps();
     reserved_weapons_join_the_first_page_before_overflow();
     reopening_keeps_the_tracked_page_order_for_preferred_duplicates();
+    reopening_applies_membership_then_metadata_changes();
     reopening_refreshes_classification_and_lantern_names();
     reopening_refreshes_generated_loot_and_regroups_weapons();
     stick_click_released_during_mouse_motion_can_turn_the_page_again();
