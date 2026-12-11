@@ -1,0 +1,9 @@
+/target/
+/dist/
+/CMakeUserPresets.json
+
+*.local
+
+.DS_Store
+.idea/
+*.swp
