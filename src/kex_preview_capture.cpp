@@ -5,6 +5,7 @@
 #include "kex_dark_rvas.hpp"
 #include "kex_hook.hpp"
 #include "kex_preview_cache.hpp"
+#include "kex_preview_pass.hpp"
 #include "native_mutex.hpp"
 
 #include <algorithm>
@@ -122,10 +123,8 @@ class LocalView {
 };
 
 struct Capture {
-    std::optional<Pass> pass;
+    std::optional<CapturePass<Pass, Event, ItemCapture>> pass;
     std::optional<kex::Renderer> failed_renderer;
-    std::vector<Event> events;
-    std::vector<ItemCapture> pending;
     Cache<Image> images;
     std::vector<Message> messages;
 
@@ -142,20 +141,13 @@ struct Capture {
 
     void reset(const char* reason) noexcept {
         pass.reset();
-        events.clear();
-        pending.clear();
         for (auto& [key, image] : images.drain()) {
             log("evict", key, image.dimensions, reason);
         }
     }
 
     void finish_pass() noexcept {
-        for (auto& item : pending) {
-            if (!item.target || std::ranges::any_of(events, [&](const Event& event) {
-                    return event.preview == item.preview;
-                })) {
-                continue;
-            }
+        pass->finish([&](ItemCapture& item) noexcept {
             const auto key = item.preview.cache_key();
             try {
                 if (const auto evicted = images.insert(key, std::move(*item.target).into_image())) {
@@ -165,15 +157,14 @@ struct Capture {
             } catch (...) {
                 log("cache allocation failed", key, key.size, "using native preview");
             }
-        }
-        pending.clear();
-        events.clear();
+        });
     }
 
-    CaptureOutcome render(const Pass& current, const Event& event, Address renderer, Address context,
+    CaptureOutcome render(const Event& event, Address renderer, Address context,
                           std::function_ref<void() const noexcept> draw) noexcept {
-        auto item = std::ranges::find(pending, event.preview, &ItemCapture::preview);
-        const bool first = item == pending.end();
+        const auto& current = pass->context;
+        auto* item = pass->find(event.preview);
+        const bool first = !item;
         if (first) {
             const auto key = event.preview.cache_key();
             const auto started = std::chrono::steady_clock::now();
@@ -191,12 +182,11 @@ struct Capture {
                 log("allocation failed", key, key.size, detail.data());
             }
             try {
-                pending.push_back({event.preview, std::move(target)});
+                item = &pass->add({event.preview, std::move(target)});
             } catch (...) {
                 debug_log("[gamepad] Could not allocate preview capture state.");
                 return CaptureOutcome::Skipped;
             }
-            item = std::prev(pending.end());
         }
 
         if (!item->target) {
@@ -262,10 +252,10 @@ struct Candidate {
 
 std::optional<Candidate> candidate(DWORD thread) noexcept {
     const std::unique_lock lock{capture_mutex, std::try_to_lock};
-    if (!lock || !capture_state || !capture_state->pass || capture_state->pass->thread != thread) {
+    if (!lock || !capture_state || !capture_state->pass || capture_state->pass->context.thread != thread) {
         return std::nullopt;
     }
-    const auto& pass = *capture_state->pass;
+    const auto& pass = capture_state->pass->context;
     if (const auto preview = model_on_current_canvas(pass.engine)) {
         const auto [left, top, right, bottom] = preview->bounds;
         const auto [width, height] = pass.viewport;
@@ -300,7 +290,7 @@ void submit_model(Address renderer, Address model, Address material, std::uint32
         index + 1 == read<std::uint32_t>(renderer + event_count)) {
         if (const auto identity = event_identity(renderer, index)) {
             try {
-                capture_state->events.push_back({index, *identity, model_event->preview});
+                capture_state->pass->track({index, *identity, model_event->preview});
             } catch (...) {
                 debug_log("[gamepad] Could not track the preview event.");
             }
@@ -314,15 +304,10 @@ void draw_queued_model(Address renderer, Address context, std::uint32_t index, s
     if (pass == overlay_pass && renderer == model_renderer_address.load(std::memory_order_acquire)) {
         const std::unique_lock lock{capture_mutex, std::try_to_lock};
         if (lock && capture_state && capture_state->pass &&
-            capture_state->pass->thread == GetCurrentThreadId()) {
+            capture_state->pass->context.thread == GetCurrentThreadId()) {
             const auto identity = event_identity(renderer, index);
-            const auto position = std::ranges::find_if(capture_state->events, [&](const Event& event) {
-                return event.index == index && identity == event.identity;
-            });
-            if (position != capture_state->events.end()) {
-                const auto event = *position;
-                capture_state->events.erase(position);
-                switch (capture_state->render(*capture_state->pass, event, renderer, context, draw)) {
+            if (const auto event = capture_state->pass->take(index, identity)) {
+                switch (capture_state->render(*event, renderer, context, draw)) {
                 case CaptureOutcome::Skipped:
                     break;
                 case CaptureOutcome::Captured:
@@ -331,7 +316,7 @@ void draw_queued_model(Address renderer, Address context, std::uint32_t index, s
                     }
                     return;
                 case CaptureOutcome::RestoreFailed:
-                    capture_state->failed_renderer = capture_state->pass->renderer;
+                    capture_state->failed_renderer = capture_state->pass->context.renderer;
                     ++capture_generation;
                     capture_state->reset("framebuffer restore failed");
                     debug_log("[gamepad] Vulkan preview framebuffer restore failed.");
@@ -425,14 +410,17 @@ bool begin_hud(KexDark engine, void* context, ScreenRect viewport, LogSink log) 
         } else if (pass) {
             capture_state->failed_renderer.reset();
         }
-        const auto& previous = capture_state->pass;
-        if (pass && previous && previous->renderer == pass->renderer &&
-            previous->viewport == pass->viewport && previous->thread == pass->thread) {
+        auto& previous = capture_state->pass;
+        if (pass && previous && previous->context.renderer == pass->renderer &&
+            previous->context.viewport == pass->viewport && previous->context.thread == pass->thread) {
             capture_state->finish_pass();
+            previous->context = *pass;
         } else {
             capture_state->reset("preview context changed");
+            if (pass) {
+                previous.emplace(*pass);
+            }
         }
-        capture_state->pass = pass;
         active = pass.has_value();
         messages.swap(capture_state->messages);
     }
