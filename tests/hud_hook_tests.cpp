@@ -323,7 +323,7 @@ namespace gamepad {
 
 std::optional<KexDark> KexDark::current() noexcept {
     static const auto rvas = fixture_rvas();
-    return KexDark{image_base(), rvas, "HUD test fixture"};
+    return KexDark{image_base(), rvas, {1, 1, 7314, 0}, ExeVariant::Gog};
 }
 
 bool KexDark::readable(Address start, std::size_t size) const noexcept {

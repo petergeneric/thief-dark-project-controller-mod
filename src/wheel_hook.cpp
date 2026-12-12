@@ -27,6 +27,12 @@ bool pinned{};
 
 void finish_wheel_hook_teardown() noexcept;
 
+#ifndef NDEBUG
+const char* to_string(ExeVariant store) noexcept {
+    return store == ExeVariant::Gog ? "GOG" : "Steam";
+}
+#endif
+
 class HudCall {
   public:
     HudCall() noexcept {
@@ -157,9 +163,13 @@ bool install_ready_wheel(std::unique_ptr<ActiveWheel>& active) noexcept {
     active_wheel = active.release();
     active_wheel->input().activate_hooks();
     hook_lifetime.activate();
+#ifndef NDEBUG
+    const auto version = engine.version();
     char message[128]{};
-    std::snprintf(message, sizeof message, "[gamepad] Wheel HUD hook installed for %s.", engine.build_name());
+    std::snprintf(message, sizeof message, "[gamepad] Wheel HUD hook installed for %s %hu.%hu.%hu.%hu.",
+                  to_string(engine.store()), version.major, version.minor, version.build, version.revision);
     debug_log(message);
+#endif
     return true;
 }
 

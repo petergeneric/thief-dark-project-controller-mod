@@ -4,46 +4,21 @@
 
 namespace gamepad::kex_dark_builds {
 
-enum class ExeVariant { Gog, Steam };
-
-struct FileVersion {
-    std::uint16_t major;
-    std::uint16_t minor;
-    std::uint16_t build;
-    std::uint16_t revision;
-    bool operator==(const FileVersion&) const noexcept = default;
-};
-
-struct ImageFingerprint {
-    std::uint32_t image_size;
-    Rva text_rva;
-    std::uint32_t text_size;
-    std::uint64_t text_hash;
-};
-
 struct SupportedBuild {
     FileVersion version;
     ExeVariant store;
-    ImageFingerprint fingerprint;
-    const char* name;
     KexDarkRvas rvas;
 };
 
 // Initial PC release
 inline constexpr FileVersion version_1_1_7314_0{1, 1, 7314, 0};
+// Hotfix 1 ("1.1.2")
+inline constexpr FileVersion version_1_1_7352_0{1, 1, 7352, 0};
 
 inline constexpr SupportedBuild supported_builds[]{
     {
         .version = version_1_1_7314_0,
         .store = ExeVariant::Gog,
-        .fingerprint =
-            {
-                .image_size = 0x0f853000,
-                .text_rva = Rva{0x1000},
-                .text_size = 0x00b86848,
-                .text_hash = 0x50196579b900cfb0,
-            },
-        .name = "GOG 1.1.7314.0",
         .rvas =
             {
                 // Wheel and HUD
@@ -143,14 +118,6 @@ inline constexpr SupportedBuild supported_builds[]{
     {
         .version = version_1_1_7314_0,
         .store = ExeVariant::Steam,
-        .fingerprint =
-            {
-                .image_size = 0x0f8c8000,
-                .text_rva = Rva{0x1000},
-                .text_size = 0x00bf2aa8,
-                .text_hash = 0x7f847160e718d714,
-            },
-        .name = "Steam 1.1.7314.0",
         .rvas =
             {
                 // Wheel and HUD
@@ -245,6 +212,105 @@ inline constexpr SupportedBuild supported_builds[]{
                 .submit = {0x0034cac0},
                 .draw_queued_model = {0x0034db60},
                 .apply_view = Rva{0x0035cb10},
+            },
+    },
+    {
+        .version = version_1_1_7352_0,
+        .store = ExeVariant::Steam,
+        .rvas =
+            {
+                // Wheel and HUD
+                .wheel_vtable = Rva{0x00ccbfd8},
+                .stock_wheel_hud = {0x00480070},
+                .stock_wheel_transition = {0x00480010},
+                .hud_tick = {0x0047aa40},
+                .hud_flags_pointer = {0x00f2fc58},
+                .wheel_elapsed = {0x0f7258a0},
+
+                // Wheel input and inventory
+                .wheel_cycle_binding = {0x004805f0},
+                .wheel_event = {0x00480510},
+                .wheel_commit = {0x004800d0},
+                .live_wheel_address = {0x019d4088},
+                .cycle_mode = {0x0f7258b0},
+                .inventory_cell = {0x0f7258b8},
+                .inventory_command_cell = {0x0f723910},
+                .inventory_vtable = Rva{0x00cc11c8},
+                .inventory_class = {0x0044dd40},
+                .inventory_select = {0x0044ddf0},
+                .inventory_current = {0x0044df10},
+                .inventory_clear = {0x0044df20},
+                .inventory_set_active_group = {0x0044e300},
+                .weapon_cycle = {0x0041f7d0},
+                .item_cycle = {0x0041f9c0},
+                .item_use_start = {0x00f56fc8},
+                .item_timeout = {0x0f72391c},
+                .item_deadline = {0x00f56fe4},
+                .sim_time = {0x019de0c0},
+                .gameplay_input_vtable = Rva{0x00c5ff10},
+                .gameplay_event_dispatch = {0x00160830},
+                .gamepad_update = {0x00160d20},
+                .gamepad_movement_flags = {0x0f725a90},
+                .joystick_button_dispatch = Rva{0x009d3bb0},
+                .joystick_cell = {0x0f74d430},
+                .joystick_vtable = Rva{0x00d9aa28},
+                .legacy_filter = {0x0f74c678},
+                .legacy_dispatch_depth = {0x0f74c688},
+                .input_binder_cell = {0x0157cb98},
+                .input_binder_vtable = Rva{0x00d95ab0},
+                .stock_binding_command = {0x004995f0},
+                .platform_input = Rva{0x014aed50},
+                .platform_input_vtable = Rva{0x00c65240},
+                .platform_button_state = {0x00184590},
+                .rml_game = Rva{0x0f77e8a0},
+                .rml_game_vtable = Rva{0x00c6d138},
+                .wheel_binding_return_sites =
+                    std::to_array<Rva>({Rva{0x00447f36}, Rva{0x00447f97}, Rva{0x00447ff7}}),
+
+                // Native console dispatch and simulation timing
+                .kex_execute = {0x0013f9d0},
+                .dark_execute = {0x00484980},
+                .sim_time_scale = {0x00f2fe98},
+
+                // HUD rendering and textures
+                .d3d11_context_vtable = Rva{0x00c78fc8},
+                .white_texture = {0x019c69a0},
+                .ui_shader = {0x0f722f18},
+                .batch_vertices = {0x019c68b0},
+                .batch_vertex_count = {0x019c68c8},
+                .batch_index_count = {0x019c68cc},
+                .batch_drawn_vertices = {0x019c68d0},
+                .batch_drawn_indices = {0x019c68d4},
+                .set_ortho = {0x00123840},
+                .reset_raster_state = {0x00036600},
+                .reset_draw_state = {0x00066ad0},
+                .append_quad = {0x00119710},
+                .flush_batch = {0x00119bc0},
+                .draw_wheel_text = {0x0047b830},
+                .font_style_vtable = Rva{0x00c1fd48},
+                .vk_context_vtable = Rva{0x00c27b50},
+                .vk_state_vtable = Rva{0x00c2bb20},
+                .load_texture = {0x00124230},
+                .rhi_state = {0x0f722f20},
+                .rhi_backend = {0x0f722f08},
+                .d3d11_state_vtable = Rva{0x00c79550},
+                .vk_texture_vtable = Rva{0x00c2b708},
+                .d3d11_texture_vtable = Rva{0x00c7a240},
+
+                // Item previews
+                .prepare_preview_object = {0x0055d730},
+                .request_preview = {0x00424140},
+                .free_preview_state = {0x00465d40},
+                .preview_records = Rva{0x019d3480},
+                .current_dark_canvas = {0x0189db38},
+                .vk_device = {0x0150b248},
+                .vk_framebuffer_vtable = Rva{0x00c2a9f0},
+                .model_renderer = Rva{0x014b2a20},
+                .submit_slot = {0x00c8e380},
+                .draw_queued_model_slot = {0x00c8e348},
+                .submit = {0x0034dd80},
+                .draw_queued_model = {0x0034ee20},
+                .apply_view = Rva{0x0035ddd0},
             },
     },
 };

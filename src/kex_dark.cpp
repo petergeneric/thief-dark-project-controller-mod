@@ -10,9 +10,6 @@ namespace gamepad {
 namespace {
 
 using Bytes = std::span<const std::uint8_t>;
-using kex_dark_builds::ExeVariant;
-using kex_dark_builds::FileVersion;
-using kex_dark_builds::ImageFingerprint;
 
 template <class T> std::optional<T> value_at(Bytes bytes, std::size_t offset) noexcept {
     if (offset > bytes.size() || sizeof(T) > bytes.size() - offset) {
@@ -68,12 +65,7 @@ Bytes mapped_bytes(Address base, Address start, std::size_t limit) noexcept {
     return {reinterpret_cast<const std::uint8_t*>(start), std::min(limit, available)};
 }
 
-struct ImageHeaders {
-    IMAGE_OPTIONAL_HEADER64 optional;
-    Bytes sections;
-};
-
-std::optional<ImageHeaders> read_image_headers(Address base) noexcept {
+std::optional<IMAGE_OPTIONAL_HEADER64> read_optional_header(Address base) noexcept {
     const auto headers = mapped_bytes(base, base, 4096);
     const auto dos = value_at<IMAGE_DOS_HEADER>(headers, 0);
     if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0) {
@@ -87,13 +79,7 @@ std::optional<ImageHeaders> read_image_headers(Address base) noexcept {
         nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT) {
         return std::nullopt;
     }
-    const auto section_offset =
-        nt_offset + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
-    const auto section_size = nt->FileHeader.NumberOfSections * sizeof(IMAGE_SECTION_HEADER);
-    if (section_offset > headers.size() || section_size > headers.size() - section_offset) {
-        return std::nullopt;
-    }
-    return ImageHeaders{nt->OptionalHeader, headers.subspan(section_offset, section_size)};
+    return nt->OptionalHeader;
 }
 
 std::optional<ExeVariant> store_from_imports(Address base, const IMAGE_OPTIONAL_HEADER64& header) noexcept {
@@ -128,44 +114,6 @@ std::optional<ExeVariant> store_from_imports(Address base, const IMAGE_OPTIONAL_
     return std::nullopt;
 }
 
-std::optional<IMAGE_SECTION_HEADER> text_section(Bytes sections) noexcept {
-    constexpr char name[IMAGE_SIZEOF_SHORT_NAME]{".text"};
-    for (std::size_t offset = 0; const auto section = value_at<IMAGE_SECTION_HEADER>(sections, offset);
-         offset += sizeof(IMAGE_SECTION_HEADER)) {
-        if (std::memcmp(section->Name, name, sizeof name) == 0) {
-            return section;
-        }
-    }
-    return std::nullopt;
-}
-
-bool matches_fingerprint(Address base, const ImageHeaders& headers, ImageFingerprint expected) noexcept {
-    if (headers.optional.SizeOfImage != expected.image_size) {
-        return false;
-    }
-    const auto text = text_section(headers.sections);
-    const auto text_rva = std::to_underlying(expected.text_rva);
-    if (!text || text->VirtualAddress != text_rva || text->Misc.VirtualSize != expected.text_size ||
-        text_rva >= expected.image_size || expected.text_size > expected.image_size - text_rva) {
-        return false;
-    }
-
-    // Neither reference has base relocations in .text. Hash the mapped code
-    // with FNV-1a, omitting raw file padding and the Steam startup section.
-    std::uint64_t hash = 14695981039346656037ull;
-    for (std::size_t offset = 0; offset < expected.text_size;) {
-        const auto bytes = mapped_bytes(base, base + text_rva + offset, expected.text_size - offset);
-        if (bytes.empty()) {
-            return false;
-        }
-        for (const auto byte : bytes) {
-            hash = (hash ^ byte) * 1099511628211ull;
-        }
-        offset += bytes.size();
-    }
-    return hash == expected.text_hash;
-}
-
 constexpr std::size_t hud_slot_offset = 0x20;
 constexpr std::size_t transition_slot_offset = 0x10;
 constexpr std::size_t input_enabled_offset = 0x08;
@@ -197,18 +145,17 @@ std::optional<KexDark> KexDark::identify(HMODULE module) noexcept {
     }
     // LOAD_LIBRARY_AS_IMAGE_RESOURCE tags the handle with bit 1.
     const auto base = address_of(module) & ~Address{2};
-    const auto headers = read_image_headers(base);
-    if (!headers) {
+    const auto header = read_optional_header(base);
+    if (!header) {
         return std::nullopt;
     }
-    const auto store = store_from_imports(base, headers->optional);
+    const auto store = store_from_imports(base, *header);
     if (!store) {
         return std::nullopt;
     }
     for (const auto& build : kex_dark_builds::supported_builds) {
-        if (build.version == *version && build.store == *store &&
-            matches_fingerprint(base, *headers, build.fingerprint)) {
-            return KexDark{base, build.rvas, build.name};
+        if (build.version == *version && build.store == *store) {
+            return KexDark{base, build.rvas, *version, *store};
         }
     }
     return std::nullopt;

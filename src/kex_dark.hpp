@@ -34,6 +34,15 @@ struct FunctionRva {
 struct KexDarkRvas;
 
 enum class CommandEngine { Kex, Dark };
+enum class ExeVariant { Gog, Steam };
+
+struct FileVersion {
+    std::uint16_t major;
+    std::uint16_t minor;
+    std::uint16_t build;
+    std::uint16_t revision;
+    bool operator==(const FileVersion&) const noexcept = default;
+};
 
 // Native fields below are accessed after validating the executable
 
@@ -80,8 +89,9 @@ class KexDark {
     static std::optional<KexDark> identify(HMODULE module) noexcept;
 
     Address base() const noexcept { return base_; }
-    const char* build_name() const noexcept { return build_name_; }
     const KexDarkRvas& rvas() const noexcept { return *rvas_; }
+    FileVersion version() const noexcept { return version_; }
+    ExeVariant store() const noexcept { return store_; }
     bool readable(Address start, std::size_t size) const noexcept;
     void execute(CommandEngine target, const char* command) const noexcept;
     Address address(Rva rva) const noexcept { return base_ + std::to_underlying(rva); }
@@ -95,11 +105,12 @@ class KexDark {
     }
 
   private:
-    KexDark(Address base, const KexDarkRvas& rvas, const char* build_name) noexcept
-        : base_{base}, rvas_{&rvas}, build_name_{build_name} {}
+    KexDark(Address base, const KexDarkRvas& rvas, FileVersion version, ExeVariant store) noexcept
+        : base_{base}, rvas_{&rvas}, version_{version}, store_{store} {}
     Address base_;
     const KexDarkRvas* rvas_;
-    const char* build_name_;
+    FileVersion version_;
+    ExeVariant store_;
 };
 
 struct WheelAddresses {
