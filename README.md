@@ -4,6 +4,8 @@ This mod adds full controller support to Thief 1 and 2.
 [![Download for Steam Deck](https://img.shields.io/badge/Download-Steam%20Deck-brightgreen?style=for-the-badge&logo=github)](https://github.com/petergeneric/thief-dark-project-controller-mod/releases/latest/download/steam-deck.zip)
 [![Get it on GOG](https://img.shields.io/badge/Get%20it%20on%20GOG-v2%20preinstalled-9e8ba8?style=for-the-badge&logo=gogdotcom&logoColor=white)](https://www.gog.com/game/thief_gold)
 
+[![Download for Remaster](https://img.shields.io/badge/Download-Remaster-brightgreen?style=for-the-badge&logo=github)](https://github.com/petergeneric/thief-dark-project-controller-mod/releases/download/remaster-v1-pre/gamepad.zip)
+
 [![Watch the video](screenshot.jpeg)](https://www.youtube.com/watch?v=HY29B94PAuA)
 [Demo Video](https://www.youtube.com/watch?v=HY29B94PAuA)
 
