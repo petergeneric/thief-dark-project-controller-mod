@@ -1,0 +1,1 @@
+The user.bnd in this folder can be installed to your Remaster to give a more natural gamepad experience. It's entirely optional.
