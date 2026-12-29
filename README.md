@@ -1,10 +1,8 @@
-This mod adds full controller support to Thief 1 and 2.
+This mod adds full controller support to Thief 1 and 2, and improves the existing controller user experience for the NightDive Remaster.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows-brightgreen?style=for-the-badge&logo=github)](https://github.com/petergeneric/thief-dark-project-controller-mod/releases/latest/download/installer-windows.exe)
 [![Download for Steam Deck](https://img.shields.io/badge/Download-Steam%20Deck-brightgreen?style=for-the-badge&logo=github)](https://github.com/petergeneric/thief-dark-project-controller-mod/releases/latest/download/steam-deck.zip)
 [![Get it on GOG](https://img.shields.io/badge/Get%20it%20on%20GOG-v2%20preinstalled-9e8ba8?style=for-the-badge&logo=gogdotcom&logoColor=white)](https://www.gog.com/game/thief_gold)
-
-[![Download for Remaster](https://img.shields.io/badge/Download-Remaster-brightgreen?style=for-the-badge&logo=github)](https://github.com/petergeneric/thief-dark-project-controller-mod/releases/download/remaster-v1-pre/gamepad.zip)
 
 [![Watch the video](screenshot.jpeg)](https://www.youtube.com/watch?v=HY29B94PAuA)
 [Demo Video](https://www.youtube.com/watch?v=HY29B94PAuA)
@@ -23,7 +21,7 @@ Features
 
 GOG Installation / Update
 -------------------------
-[The GOG version of Thief Gold](https://www.gog.com/en/game/thief_gold) comes with v2 of this mod pre-installed, this is the easiest way to get started with Thief.
+[The GOG version of Thief Gold](https://www.gog.com/en/game/thief_gold) comes with v2.4 of this mod pre-installed, this is the easiest way to get started with Thief.
 Install the GOG version, then launch Gamepad Settings from GOG Galaxy, go to the About tab and Check For Updates to update to the latest version.
 
 Future GOG updates could re-install earlier versions of the mod, so you may wish to copy your install out of the GOG Galaxy folder.
@@ -32,7 +30,7 @@ Manual Installation
 -------------------
 
 See [Install Guide](INSTALLING.md) for full information. Basic process is:
-1. Make sure you have **NewDark 1.27 or later** - [TFix Lite](https://www.ttlg.com/forums/showthread.php?t=134733) for Thief 1, [T2Fix Lite](https://www.ttlg.com/forums/showthread.php?t=149669) for Thief 2.
+1. Make sure you have **NewDark 1.27 or later** - see [RoguePatcher](https://github.com/JarrodDoyle/rogue-patcher/releases/latest) for Thief 1, or [T2Fix Lite](https://github.com/Xanfre/T2Fix/releases/latest) for Thief 2.
 3. On Windows, download and run `installer-windows.exe`, and point it at your Thief 1 or 2 game folder.
 4. For Steam Deck/Linux, follow the [Install Guide](INSTALLING.md)
 
